@@ -40,7 +40,9 @@ defmodule Zvex.MultiQuery.SubQuery do
 
   Accepts a dense or sparse `Zvex.Vector`, or a plain list of numbers
   (converted to `:fp32`). Sparse fp16 values are converted to f32, the only
-  sparse value type the zvec C API accepts for queries.
+  sparse value type the zvec C API accepts for queries. As a consequence,
+  sparse sub-queries can target `:sparse_vector_fp32` fields only: zvec
+  rejects them on `:sparse_vector_fp16` fields with `Zvex.Error.Invalid.Argument`.
   """
   @spec new(String.t(), Vector.t() | [number()]) :: t()
   def new(field, vector) when is_binary(field) do
