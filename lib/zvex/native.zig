@@ -89,6 +89,7 @@ pub const collection_has_field = coll.collection_has_field;
 pub const collection_has_index = coll.collection_has_index;
 pub const collection_field_names = coll.collection_field_names;
 pub const collection_query = query_mod.collection_query;
+pub const collection_multi_query = query_mod.collection_multi_query;
 pub const doc_serialize = document.doc_serialize;
 pub const doc_deserialize = document.doc_deserialize;
 pub const doc_memory_usage = document.doc_memory_usage;

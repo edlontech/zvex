@@ -66,6 +66,7 @@ defmodule Zvex.Native do
       collection_has_index: [:dirty_cpu, arity: 2],
       collection_insert: [:dirty_cpu, arity: 2],
       collection_insert_with_results: [:dirty_cpu, arity: 2],
+      collection_multi_query: [:dirty_cpu, arity: 2],
       collection_open: [:dirty_cpu, arity: 2],
       collection_optimize: [:dirty_cpu, arity: 1],
       collection_query: [:dirty_cpu, arity: 2],

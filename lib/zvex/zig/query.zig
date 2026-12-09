@@ -1,3 +1,4 @@
+const std = @import("std");
 const beam = @import("beam");
 const e = @import("erl_nif");
 const common = @import("common.zig");
@@ -90,6 +91,55 @@ pub fn collection_query(resource_term: beam.term, query_map: beam.term) beam.ter
         return common.make_error_result(rc);
     }
 
+    const results = results_to_term(result_docs, result_count);
+    zvec.zvec_vector_query_destroy(query);
+    return results;
+}
+
+/// Runs a multi-vector query: two or more sub-queries fused by RRF or
+/// weighted rerank. Every native object is created and freed within the call.
+pub fn collection_multi_query(resource_term: beam.term, query_map: beam.term) beam.term {
+    var guard = switch (resource.open_collection(resource_term)) {
+        .err => |err| return err,
+        .ok => |g| g,
+    };
+    defer guard.release();
+
+    const mq = zvec.zvec_multi_query_create() orelse return alloc_error("failed to allocate multi-query");
+    defer zvec.zvec_multi_query_destroy(mq);
+
+    const subs_term = common.get_map_value(query_map, "sub_queries") orelse return invalid_arg("missing sub_queries");
+    var list = subs_term.v;
+    var head: e.ErlNifTerm = undefined;
+    var tail: e.ErlNifTerm = undefined;
+    while (e.enif_get_list_cell(beam.context.env, list, &head, &tail) == 1) : (list = tail) {
+        if (add_sub_query(mq, beam.term{ .v = head })) |err| return err;
+    }
+    if (e.enif_is_empty_list(beam.context.env, list) == 0) return invalid_arg("sub_queries must be a list");
+
+    if (common.get_map_value(query_map, "top_k")) |topk_term| {
+        if (common.get_int_from_term(c_int, topk_term)) |topk| {
+            _ = zvec.zvec_multi_query_set_topk(mq, topk);
+        }
+    }
+    if (apply_filter(mq, zvec.zvec_multi_query_set_filter, query_map)) |err| return err;
+    if (apply_output_fields(mq, zvec.zvec_multi_query_set_output_fields, query_map)) |err| return err;
+    if (common.get_map_value(query_map, "include_vector")) |iv_term| {
+        _ = zvec.zvec_multi_query_set_include_vector(mq, common.atom_eql(iv_term, "true"));
+    }
+    if (apply_rerank(mq, query_map)) |err| return err;
+
+    zvec.zvec_clear_error();
+    var result_docs: [*c]?*zvec.zvec_doc_t = undefined;
+    var result_count: usize = 0;
+    const rc = zvec.zvec_collection_multi_query(guard.ptr, mq, @ptrCast(&result_docs), &result_count);
+    if (rc != zvec.ZVEC_OK) return common.make_error_result(rc);
+
+    return results_to_term(result_docs, result_count);
+}
+
+/// Converts a zvec result array to `{:ok, [result_map]}` and frees it.
+fn results_to_term(result_docs: [*c]?*zvec.zvec_doc_t, result_count: usize) beam.term {
     var results_list = beam.make_empty_list(.{});
     var ri: usize = result_count;
     while (ri > 0) {
@@ -99,11 +149,125 @@ pub fn collection_query(resource_term: beam.term, query_map: beam.term) beam.ter
             results_list = beam.make_list_cell(result_term, results_list, .{});
         }
     }
-
     zvec.zvec_docs_free(@ptrCast(result_docs), result_count);
-    zvec.zvec_vector_query_destroy(query);
-
     return beam.make(.{ .ok, results_list }, .{});
+}
+
+fn invalid_arg(msg: []const u8) beam.term {
+    return beam.make(.{ .@"error", .{ beam.make(.invalid_argument, .{}), msg } }, .{});
+}
+
+fn check(rc: zvec.zvec_error_code_t) ?beam.term {
+    return if (rc != zvec.ZVEC_OK) common.make_error_result(rc) else null;
+}
+
+/// Builds one sub-query from its native map and copies it into `mq`. The
+/// local sub-query is always destroyed: `zvec_multi_query_add_sub_query` copies it.
+fn add_sub_query(mq: *zvec.zvec_multi_query_t, sub_map: beam.term) ?beam.term {
+    const sub = zvec.zvec_sub_query_create() orelse return alloc_error("failed to allocate sub-query");
+    defer zvec.zvec_sub_query_destroy(sub);
+
+    const field_term = common.get_map_value(sub_map, "field") orelse return invalid_arg("missing field");
+    var field_buf: [4096]u8 = undefined;
+    const field_cstr = common.get_binary_as_cstr(field_term, &field_buf) orelse return invalid_arg("invalid field name");
+    zvec.zvec_clear_error();
+    if (check(zvec.zvec_sub_query_set_field_name(sub, field_cstr))) |err| return err;
+
+    if (set_sub_vector(sub, sub_map)) |err| return err;
+
+    if (common.get_map_value(sub_map, "num_candidates")) |n_term| {
+        if (common.get_int_from_term(c_int, n_term)) |n| {
+            zvec.zvec_clear_error();
+            if (check(zvec.zvec_sub_query_set_num_candidates(sub, n))) |err| return err;
+        }
+    }
+
+    if (apply_params(sub, zvec.zvec_sub_query_set_hnsw_params, zvec.zvec_sub_query_set_ivf_params, sub_map)) |err| return err;
+
+    zvec.zvec_clear_error();
+    return check(zvec.zvec_multi_query_add_sub_query(mq, sub));
+}
+
+/// Sets the sub-query vector from `{:dense, bin}` or `{:sparse, indices, values}`.
+/// Sparse data is copied into aligned buffers because BEAM binaries carry no
+/// alignment guarantee for u32/f32 reads.
+fn set_sub_vector(sub: *zvec.zvec_sub_query_t, sub_map: beam.term) ?beam.term {
+    const env = beam.context.env;
+    const vec_term = common.get_map_value(sub_map, "vector") orelse return invalid_arg("invalid sub-query vector");
+    var arity: c_int = undefined;
+    var tuple: [*c]const e.ErlNifTerm = undefined;
+    if (e.enif_get_tuple(env, vec_term.v, &arity, &tuple) != 1 or arity < 2) return invalid_arg("invalid sub-query vector");
+    const kind = beam.term{ .v = tuple[0] };
+
+    if (arity == 2 and common.atom_eql(kind, "dense")) {
+        var bin: e.ErlNifBinary = undefined;
+        if (e.enif_inspect_binary(env, tuple[1], &bin) == 0) return invalid_arg("invalid sub-query vector");
+        zvec.zvec_clear_error();
+        return check(zvec.zvec_sub_query_set_query_vector(sub, bin.data, bin.size));
+    }
+
+    if (arity == 3 and common.atom_eql(kind, "sparse")) {
+        var idx_bin: e.ErlNifBinary = undefined;
+        var val_bin: e.ErlNifBinary = undefined;
+        if (e.enif_inspect_binary(env, tuple[1], &idx_bin) == 0 or e.enif_inspect_binary(env, tuple[2], &val_bin) == 0)
+            return invalid_arg("invalid sub-query vector");
+        if (idx_bin.size != val_bin.size or idx_bin.size % 4 != 0)
+            return invalid_arg("sparse indices and values must have the same number of entries");
+
+        const count = idx_bin.size / 4;
+        const indices = std.heap.c_allocator.alloc(u32, count) catch return alloc_error("failed to allocate sparse indices");
+        defer std.heap.c_allocator.free(indices);
+        const values = std.heap.c_allocator.alloc(f32, count) catch return alloc_error("failed to allocate sparse values");
+        defer std.heap.c_allocator.free(values);
+        @memcpy(std.mem.sliceAsBytes(indices), idx_bin.data[0..idx_bin.size]);
+        @memcpy(std.mem.sliceAsBytes(values), val_bin.data[0..val_bin.size]);
+
+        zvec.zvec_clear_error();
+        return check(zvec.zvec_sub_query_set_sparse_vector(sub, indices.ptr, values.ptr, count));
+    }
+
+    return invalid_arg("invalid sub-query vector");
+}
+
+/// Applies the optional `"rerank"` key: `{:rrf, k}` or `{:weighted, [float]}`.
+/// Absent or `nil` keeps zvec's default (RRF, rank constant 60).
+fn apply_rerank(mq: *zvec.zvec_multi_query_t, map: beam.term) ?beam.term {
+    const env = beam.context.env;
+    const rerank_term = common.get_map_value(map, "rerank") orelse return null;
+    if (common.atom_eql(rerank_term, "nil")) return null;
+
+    var arity: c_int = undefined;
+    var tuple: [*c]const e.ErlNifTerm = undefined;
+    if (e.enif_get_tuple(env, rerank_term.v, &arity, &tuple) != 1 or arity != 2) return invalid_arg("invalid rerank");
+    const kind = beam.term{ .v = tuple[0] };
+    const arg = beam.term{ .v = tuple[1] };
+
+    if (common.atom_eql(kind, "rrf")) {
+        const k = common.get_int_from_term(c_int, arg) orelse return invalid_arg("invalid rerank");
+        zvec.zvec_clear_error();
+        return check(zvec.zvec_multi_query_set_rerank_rrf(mq, k));
+    }
+
+    if (common.atom_eql(kind, "weighted")) {
+        var len: c_uint = 0;
+        if (e.enif_get_list_length(env, arg.v, &len) == 0) return invalid_arg("invalid rerank");
+        const weights = std.heap.c_allocator.alloc(f64, len) catch return alloc_error("failed to allocate weights");
+        defer std.heap.c_allocator.free(weights);
+
+        var list = arg.v;
+        var head: e.ErlNifTerm = undefined;
+        var tail: e.ErlNifTerm = undefined;
+        var i: usize = 0;
+        while (e.enif_get_list_cell(env, list, &head, &tail) == 1) : (list = tail) {
+            weights[i] = beam.get(f64, beam.term{ .v = head }, .{}) catch return invalid_arg("invalid rerank");
+            i += 1;
+        }
+
+        zvec.zvec_clear_error();
+        return check(zvec.zvec_multi_query_set_rerank_weighted(mq, if (len == 0) null else weights.ptr, len));
+    }
+
+    return invalid_arg("invalid rerank");
 }
 
 fn alloc_error(msg: []const u8) beam.term {

@@ -151,7 +151,7 @@ defmodule Zvex.Query do
       native_map = to_native_map(query)
 
       case Zvex.Native.collection_query(collection.ref, native_map) do
-        {:ok, results} -> {:ok, Enum.map(results, &from_native_result/1)}
+        {:ok, results} -> {:ok, Enum.map(results, &Zvex.Query.Result.from_native/1)}
         {:error, _} = err -> Zvex.Error.from_native(err)
       end
     end
@@ -190,11 +190,6 @@ defmodule Zvex.Query do
 
   defp convert_params(nil), do: nil
   defp convert_params({type, opts}), do: {type, Map.new(opts)}
-
-  defp from_native_result(%{pk: pk, score: score, doc_id: doc_id, fields: fields}) do
-    field_map = Map.new(fields, fn {name, type, value} -> {name, {type, value}} end)
-    %Zvex.Query.Result{pk: pk, score: score, doc_id: doc_id, fields: field_map}
-  end
 end
 
 defimpl Inspect, for: Zvex.Query do

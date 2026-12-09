@@ -1,6 +1,6 @@
 defmodule Zvex.Query.Result do
   @moduledoc """
-  A single result returned by `Zvex.Query.execute/2`.
+  A single result returned by `Zvex.Query.execute/2` or `Zvex.MultiQuery.execute/2`.
 
   ## Fields
 
@@ -21,6 +21,13 @@ defmodule Zvex.Query.Result do
           doc_id: non_neg_integer(),
           fields: %{String.t() => {atom(), term()}}
         }
+
+  @doc false
+  @spec from_native(map()) :: t()
+  def from_native(%{pk: pk, score: score, doc_id: doc_id, fields: fields}) do
+    field_map = Map.new(fields, fn {name, type, value} -> {name, {type, value}} end)
+    %__MODULE__{pk: pk, score: score, doc_id: doc_id, fields: field_map}
+  end
 end
 
 defimpl Inspect, for: Zvex.Query.Result do

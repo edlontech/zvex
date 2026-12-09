@@ -23,6 +23,8 @@ defmodule Zvex.MultiQuery do
       |> MultiQuery.add(sparse)
       |> MultiQuery.weighted([0.7, 0.3])
       |> MultiQuery.top_k(10)
+      |> MultiQuery.execute(collection)
+      # {:ok, [%Zvex.Query.Result{pk: "doc-1", score: 0.91, doc_id: 0, fields: %{...}}]}
 
   ## Behavior
 
@@ -119,6 +121,30 @@ defmodule Zvex.MultiQuery do
     end
 
     %{mq | rerank: {:weighted, Enum.map(weights, &(&1 * 1.0))}}
+  end
+
+  @doc """
+  Executes the multi-query against the given collection.
+
+  Returns `Zvex.Query.Result` structs sorted by fused score, highest first.
+  zvec validates the query: fewer than two sub-queries, an unknown field, a
+  vector of the wrong kind for its field, or a weight count different from
+  the sub-query count return `{:error, Zvex.Error.t()}`. On a collection with
+  no data zvec skips reranking, so a weight count mismatch returns `{:ok, []}`.
+  """
+  @spec execute(t(), Zvex.Collection.t()) ::
+          {:ok, [Zvex.Query.Result.t()]} | {:error, Zvex.Error.t()}
+  def execute(%__MODULE__{} = mq, %Zvex.Collection{} = collection) do
+    case Zvex.Native.collection_multi_query(collection.ref, to_native_map(mq)) do
+      {:ok, results} -> {:ok, Enum.map(results, &Zvex.Query.Result.from_native/1)}
+      {:error, _} = err -> Zvex.Error.from_native(err)
+    end
+  end
+
+  @doc "Like `execute/2` but raises on error."
+  @spec execute!(t(), Zvex.Collection.t()) :: [Zvex.Query.Result.t()]
+  def execute!(mq, collection) do
+    execute(mq, collection) |> Zvex.Error.unwrap!()
   end
 
   @doc false
