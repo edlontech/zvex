@@ -66,7 +66,8 @@ defmodule Zvex.MixProject do
             true -> "unknown"
           end
 
-        "#{arch}-linux-gnu"
+        abi = if String.contains?(arch_str, "musl"), do: "musl", else: "gnu"
+        "#{arch}-linux-#{abi}"
 
       {:win32, _} ->
         Mix.raise("zvex does not support Windows")

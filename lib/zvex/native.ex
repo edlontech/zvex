@@ -29,7 +29,12 @@ defmodule Zvex.Native do
     base_url: "https://github.com/edlontech/zvex/releases/download/zvex-v#{@version}",
     version: @version,
     force_build: not @use_precompiled,
-    targets: ~w(x86_64-linux-gnu aarch64-linux-gnu aarch64-macos-none),
+    # The loader rejects hosts missing from `targets` even when force building.
+    targets:
+      if(@use_precompiled,
+        do: ~w(x86_64-linux-gnu aarch64-linux-gnu aarch64-macos-none),
+        else: [ZiglerPrecompiled.current_target_triple()]
+      ),
     zig_code_path: "native.zig",
     resources: [:CollectionResource],
     c: [
