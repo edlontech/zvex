@@ -152,6 +152,8 @@ jobs:
           TAG: ${{ inputs.tag }}
           VERSION: ${{ inputs.version }}
           NIF_EXT: ${{ matrix.nif_ext }}
+          # Keeps macOS tar from adding ._* entries the NIF loader could pick up.
+          COPYFILE_DISABLE: "1"
         run: |
           set -euo pipefail
           name="Elixir.Zvex.Native-v${VERSION}-${{ matrix.target }}"
@@ -159,11 +161,6 @@ jobs:
           staging=$(mktemp -d)
           cp -a "$PRIV/Elixir.Zvex.Native.${NIF_EXT}" "$staging/"
           cp -a "$PRIV/${{ matrix.shared_lib }}" "$staging/"
-          if [ "$RUNNER_OS" = "macOS" ]; then
-            for f in "$PRIV"/libElixir.Zvex.Native*; do
-              cp -a "$f" "$staging/"
-            done
-          fi
           tarball="$RUNNER_TEMP/${name}.${NIF_EXT}.tar.gz"
           tar -C "$staging" -czf "$tarball" .
           gh release upload "$TAG" "$tarball" --clobber

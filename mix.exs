@@ -6,14 +6,6 @@ defmodule Zvex.MixProject do
 
   @supported_targets ~w(x86_64-linux-gnu aarch64-linux-gnu aarch64-macos-none)
 
-  # When invoked via `mix zigler_precompiled.download`, the project compile
-  # that Mix runs to load the task should emit NIF stubs only — no download,
-  # no source build. Setting the env here happens before any project source
-  # is compiled. The task itself re-sets this as a belt-and-suspenders.
-  if List.first(System.argv()) == "zigler_precompiled.download" do
-    System.put_env("ZIGLER_PRECOMPILED_METADATA_ONLY", "true")
-  end
-
   def project do
     use_precompiled = precompiled_available?()
 
@@ -43,7 +35,7 @@ defmodule Zvex.MixProject do
 
   def application do
     [
-      extra_applications: [:logger, :inets, :ssl, :crypto, :public_key],
+      extra_applications: [:logger],
       mod: {Zvex.Application, []}
     ]
   end
@@ -174,7 +166,6 @@ defmodule Zvex.MixProject do
       {:benchee, "~> 1.0", only: :dev},
       {:benchee_markdown, "~> 0.3", only: :dev},
       {:benchee_json, "~> 1.0", only: :dev},
-      {:castore, "~> 0.1 or ~> 1.0"},
       {:credo, "~> 1.7", only: [:dev, :test], runtime: false},
       {:dialyxir, "~> 1.4", only: [:dev, :test], runtime: false},
       {:doctor, "~> 0.22", only: :dev},
@@ -190,6 +181,7 @@ defmodule Zvex.MixProject do
       {:telemetry, "~> 1.3"},
       {:tidewave, "~> 0.5", only: :dev, runtime: false},
       {:zigler, "~> 0.15.2", optional: true, runtime: false},
+      {:zigler_precompiled, "~> 0.1.6"},
       {:zoi, "~> 0.11"}
     ]
   end
@@ -215,7 +207,7 @@ defmodule Zvex.MixProject do
       licenses: ["MIT"],
       links: %{"GitHub" => "https://github.com/edlontech/zvex"},
       files:
-        ~w(lib mix.exs Makefile README.md CHANGELOG.md LICENSE NOTICE .formatter.exs checksum-*.exs),
+        ~w(lib mix.exs Makefile README.md CHANGELOG.md LICENSE .formatter.exs checksum-*.exs),
       exclude_patterns: [~r/\.Elixir\..*\.Native\.zig$/]
     ]
   end

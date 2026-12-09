@@ -65,5 +65,8 @@ jobs:
       - name: Generate checksum file
         run: mix zigler_precompiled.download Zvex.Native --all --print
 
+      - name: Verify precompiled NIF loads
+        run: mix run -e 'v = Zvex.version(); true = "#{v.major}.#{v.minor}.#{v.patch}" == Mix.Project.config()[:zvec_version]'
+
       - name: Publish to hex.pm
         run: HEX_API_KEY=${{ secrets.HEX_API_KEY }} mix hex.publish --yes
