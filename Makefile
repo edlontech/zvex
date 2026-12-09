@@ -1,57 +1,53 @@
-ZVEC_SRC = c_src/zvec
-ZVEC_BUILD = _build/zvec
+ZVEX_VERSION ?= 0.9.0
+SDK_DIR  = _build/zvec-sdk/$(ZVEX_VERSION)
 PRIV_DIR = $(MIX_APP_PATH)/priv
 
-ZVEX_VERSION ?= 0.4.0
-ZVEC_REPO ?= https://github.com/alibaba/zvec.git
-ZVEC_TAG ?= v$(ZVEX_VERSION)
-
 UNAME_S := $(shell uname -s)
+UNAME_M := $(shell uname -m)
+
 ifeq ($(UNAME_S),Darwin)
-	SHARED_LIB = libzvec_c_api.dylib
-	BUILD_LIB_DIR = lib
-else
-	SHARED_LIB = libzvec_c_api.so
-	BUILD_LIB_DIR = lib
+  SHARED_LIB = libzvec_c_api.dylib
+  SDK_OS = osx
+else ifeq ($(UNAME_S),Linux)
+  SHARED_LIB = libzvec_c_api.so
+  SDK_OS = $(if $(shell ldd --version 2>&1 | grep -i musl),linux-musl,linux)
 endif
+SDK_ARCH = $(if $(filter x86_64 amd64,$(UNAME_M)),amd64,$(if $(filter arm64 aarch64,$(UNAME_M)),arm64,))
+SDK_PLATFORM = $(SDK_OS)-$(SDK_ARCH)
 
-CMAKE_GENERATOR_FLAG := $(if $(wildcard $(ZVEC_BUILD)/CMakeCache.txt),,$(if $(shell command -v ninja 2>/dev/null),-G Ninja,))
+# SHA-256 of the zvec release SDK assets. Keep these lines free of trailing
+# spaces and inline comments: make would include them in the value.
+SHA256_linux-amd64      = 0cd86dc933617d0e7936f9119bbcba70bbe2462a840263ae97a8a65b651c1689
+SHA256_linux-arm64      = 70c33edbf4226153506e937d578f1165a98b968ba6278a6aed4ab4523fd9c519
+SHA256_linux-musl-amd64 = fe29ff3d4c7d6ee1a71408decfc07661bcfde8eaccc22f9126e4387c06529fdd
+SHA256_linux-musl-arm64 = 8343032520068fded1117cb531716041adf1e40378e274a0db299b814b47f184
+SHA256_osx-amd64        = 7588311f544663babf14200bd95521e32474099d6d58ad88226c651d34a5d39f
+SHA256_osx-arm64        = c2ebce22a65a4abe11b8e4003d746bfa88e4ba5f3f94b8f5675dea3c5e4482f8
+SDK_SHA256  = $(SHA256_$(SDK_PLATFORM))
 
-CMAKE_FLAGS ?= $(CMAKE_GENERATOR_FLAG) \
-	-DCMAKE_BUILD_TYPE=Release \
-	-DBUILD_C_BINDINGS=ON \
-	-DBUILD_PYTHON_BINDINGS=OFF \
-	-DBUILD_TOOLS=OFF \
-	-DCMAKE_POLICY_VERSION_MINIMUM=3.5
+SDK_TARBALL = $(SDK_DIR)/zvec-sdk-$(SDK_PLATFORM).tar.gz
+SDK_URL     = https://github.com/alibaba/zvec/releases/download/v$(ZVEX_VERSION)/zvec-sdk-$(SDK_PLATFORM).tar.gz
+SHA256SUM  := $(shell command -v sha256sum >/dev/null 2>&1 && echo sha256sum || echo "shasum -a 256")
 
-NPROC := $(shell nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)
+SDK_FILES = lib/$(SHARED_LIB) include/zvec/c_api.h
 
-.PHONY: all build clean
+.PHONY: all clean
+# Install paths stay out of target names, so a MIX_APP_PATH with spaces works.
+all: $(SDK_TARBALL)
+	@for f in $(SDK_FILES); do \
+	  if [ ! -f "$(PRIV_DIR)/$$f" ] || [ $< -nt "$(PRIV_DIR)/$$f" ]; then \
+	    echo "[zvex] installing $$f"; \
+	    mkdir -p "$(PRIV_DIR)" && tar -xzf $< -C "$(PRIV_DIR)" "./$$f" && touch "$(PRIV_DIR)/$$f" || exit 1; \
+	  fi; \
+	done
 
-all: build
-
-$(ZVEC_SRC)/CMakeLists.txt:
-	@if [ -e "$(ZVEC_SRC)" ]; then \
-	  echo "[zvex] existing $(ZVEC_SRC) has no CMakeLists.txt; refusing to replace it" >&2; \
-	  exit 1; \
-	fi
-	@if ! command -v git >/dev/null 2>&1; then \
-	  echo "[zvex] git is required to fetch zvec sources but was not found in PATH" >&2; \
-	  exit 1; \
-	fi
-	git clone --depth 1 --branch $(ZVEC_TAG) --recurse-submodules $(ZVEC_REPO) $(ZVEC_SRC)
-
-build: $(ZVEC_SRC)/CMakeLists.txt
-	cmake -S $(ZVEC_SRC) -B $(ZVEC_BUILD) $(CMAKE_FLAGS) -DOVERRIDE_GIT_DESCRIBE=v$(ZVEX_VERSION)
-	cmake --build $(ZVEC_BUILD) --config Release --target zvec_c_api -j $(NPROC)
-	@mkdir -p $(PRIV_DIR)/lib $(PRIV_DIR)/include/zvec
-	cp $(ZVEC_BUILD)/$(BUILD_LIB_DIR)/$(SHARED_LIB) $(PRIV_DIR)/lib/
-ifeq ($(UNAME_S),Darwin)
-	install_name_tool -id @rpath/$(SHARED_LIB) $(PRIV_DIR)/lib/$(SHARED_LIB)
-endif
-	cp $(ZVEC_SRC)/src/include/zvec/c_api.h $(PRIV_DIR)/include/zvec/
+$(SDK_TARBALL):
+	@test -n "$(SDK_SHA256)" || { echo "[zvex] no prebuilt zvec SDK for $(UNAME_S)/$(UNAME_M)" >&2; exit 1; }
+	@mkdir -p $(SDK_DIR)
+	curl -fsSL -o $@.tmp $(SDK_URL)
+	@test "$$($(SHA256SUM) $@.tmp | cut -d' ' -f1)" = "$(SDK_SHA256)" || { echo "[zvex] checksum mismatch for $@" >&2; rm -f $@.tmp; exit 1; }
+	mv $@.tmp $@
 
 clean:
-	rm -rf $(ZVEC_BUILD)
-	rm -f $(PRIV_DIR)/lib/$(SHARED_LIB)
-	rm -rf $(PRIV_DIR)/include/zvec
+	rm -rf _build/zvec-sdk "$(PRIV_DIR)/include/zvec"
+	rm -f "$(PRIV_DIR)/lib/$(SHARED_LIB)"

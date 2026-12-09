@@ -9,9 +9,10 @@ defmodule Zvex.Native do
       verify via SHA-256, and unpack into `priv/lib`. No Makefile, no
       Zig toolchain required.
     * Unsupported target, or `ZVEX_BUILD=1` — build everything from
-      source via `elixir_make` (Makefile builds `libzvec_c_api`) plus
-      Zigler (compiles the NIF). Requires the Zig toolchain, CMake,
-      and a C/C++ compiler.
+      source via `elixir_make` (the Makefile downloads the prebuilt zvec
+      SDK and installs `libzvec_c_api`) plus Zigler (compiles the NIF).
+      Requires the Zig toolchain, `make` and `curl`; no CMake or C/C++
+      compiler.
 
   Download failures on a supported target raise — they do not silently
   fall back to source. Set `ZVEX_BUILD=1` to take the source path.

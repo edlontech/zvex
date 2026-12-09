@@ -20,23 +20,10 @@ jobs:
 
     env:
       ZVEX_BUILD: "true"
-      CMAKE_FLAGS: >-
-        -DCMAKE_BUILD_TYPE=Release
-        -DCMAKE_C_COMPILER_LAUNCHER=ccache
-        -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
-        -DBUILD_C_BINDINGS=ON
-        -DBUILD_PYTHON_BINDINGS=OFF
-        -DBUILD_TOOLS=OFF
-        -DCMAKE_POLICY_VERSION_MINIMUM=3.5
 
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
-        with:
-          submodules: recursive
-
-      - name: Install build essentials
-        run: sudo apt-get update && sudo apt-get install -y build-essential cmake
 
       - name: Set up Elixir
         uses: erlef/setup-beam@v1
@@ -49,29 +36,12 @@ jobs:
         with:
           version: ${{ matrix.zig }}
 
-      - name: Resolve submodule SHA
-        id: submodule
-        shell: bash
-        run: echo "sha=$(git -C c_src/zvec rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-
-      - name: Setup ccache
-        uses: hendrikmuhs/ccache-action@v1.2
-        with:
-          key: build-and-test-${{ runner.os }}-${{ runner.arch }}
-          max-size: 1G
-
       - name: Cache dependencies
         id: mix-deps
         uses: actions/cache@v4
         with:
           path: deps
           key: ${{ runner.os }}-${{ runner.arch }}-${{ matrix.otp }}-${{ matrix.elixir }}-deps-${{ hashFiles('mix.lock') }}
-
-      - name: Cache CMake build
-        uses: actions/cache@v4
-        with:
-          path: _build/zvec
-          key: cmake-build-test-${{ runner.os }}-${{ runner.arch }}-${{ steps.submodule.outputs.sha }}-${{ hashFiles('Makefile', 'c_src/zvec/CMakeLists.txt', 'c_src/zvec/cmake/**') }}
 
       - name: Fetch and Compile Dependencies
         if: steps.mix-deps.outputs.cache-hit != 'true'

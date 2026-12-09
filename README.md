@@ -36,21 +36,18 @@ end
 
 ### Building from source
 
-Any other Unix target (FreeBSD, x86_64-macOS, Alpine/musl, …) requires a source build. Force it on a supported target with `ZVEX_BUILD=1 mix compile`. Source builds need:
+Other targets (x86_64-macOS, Alpine/musl) require a source build. Force it on a supported target with `ZVEX_BUILD=1 mix compile`. The source build downloads zvec's prebuilt C SDK from the upstream release and verifies its SHA-256, so it only works where upstream ships an SDK: Linux glibc and musl, and macOS, each on x86_64 and arm64. Source builds need:
 
 - The Zig toolchain (0.15.x)
-- `cmake`, `git`, and a C/C++ compiler
-- Recursive `git submodule update --init` (or let the Makefile clone `zvec` automatically)
+- `make`, `curl`, `tar`, and `sha256sum` or `shasum`
 
-Windows is not supported.
+FreeBSD and Windows are not supported.
 
 ### Environment variables
 
 | Variable          | Effect                                                                                |
 |-------------------|---------------------------------------------------------------------------------------|
 | `ZVEX_BUILD=1`    | Skip the precompiled download and build the NIF locally via Zigler.                   |
-| `ZVEC_REPO`       | Override the upstream `zvec` git URL used for source fetches.                         |
-| `ZVEC_TAG`        | Override the `zvec` git tag/ref fetched when building from source.                    |
 
 ## Quick Start
 
