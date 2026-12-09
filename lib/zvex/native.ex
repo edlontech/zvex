@@ -36,7 +36,8 @@ defmodule Zvex.Native do
       include_dirs: [{:priv, "include"}],
       library_dirs: [{:priv, "lib"}],
       link_lib: [{:system, "zvec_c_api"}],
-      link_libcpp: true
+      link_libcpp: true,
+      headers: [zvec: {:priv, "include/zvec/c_api.h"}]
     ],
     nifs: [
       check_version: 3,

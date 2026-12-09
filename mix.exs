@@ -172,7 +172,7 @@ defmodule Zvex.MixProject do
       {:elixir_make, "~> 0.9", optional: true, runtime: false},
       {:ex_check, "~> 0.16", only: [:dev, :test], runtime: false},
       {:excoveralls, "~> 0.18", only: [:dev, :test]},
-      {:ex_doc, "~> 0.34", only: :dev, runtime: false},
+      {:ex_doc, "~> 0.34", optional: true, runtime: false},
       {:assert_eventually, "~> 1.0", only: :test},
       {:mimic, "~> 2.0", only: :test},
       {:mix_audit, ">= 0.0.0", only: [:dev, :test], runtime: false},
@@ -180,7 +180,7 @@ defmodule Zvex.MixProject do
       {:splode, "~> 0.3"},
       {:telemetry, "~> 1.3"},
       {:tidewave, "~> 0.5", only: :dev, runtime: false},
-      {:zigler, "~> 0.15.2", optional: true, runtime: false},
+      {:zigler, "~> 0.17.0", optional: true, runtime: false},
       {:zigler_precompiled, "~> 0.1.6"},
       {:zoi, "~> 0.11"}
     ]

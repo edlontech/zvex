@@ -38,7 +38,7 @@ end
 
 Other targets (x86_64-macOS, Alpine/musl) require a source build. Force it on a supported target with `ZVEX_BUILD=1 mix compile`. The source build downloads zvec's prebuilt C SDK from the upstream release and verifies its SHA-256, so it only works where upstream ships an SDK: Linux glibc and musl, and macOS, each on x86_64 and arm64. Source builds need:
 
-- The Zig toolchain (0.15.x)
+- The Zig toolchain (0.17.0)
 - `make`, `curl`, `tar`, and `sha256sum` or `shasum`
 
 FreeBSD and Windows are not supported.

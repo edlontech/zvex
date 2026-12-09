@@ -7,7 +7,7 @@ const zvec = common.zvec;
 pub const CollectionData = struct {
     ptr: *zvec.zvec_collection_t,
     closed: bool,
-    lock: std.Thread.RwLock = .{},
+    lock: std.Io.RwLock = .init,
 };
 
 pub const CollectionCallbacks = struct {
@@ -25,7 +25,7 @@ pub const CollectionGuard = struct {
     data: *CollectionData,
 
     pub fn release(self: *CollectionGuard) void {
-        self.data.lock.unlockShared();
+        self.data.lock.unlockShared(beam.context.io);
     }
 };
 
@@ -40,10 +40,10 @@ pub fn open_collection(resource_term: beam.term) OpenCollection {
         return .{ .err = beam.make(.{ .@"error", .{ beam.make(.invalid_argument, .{}), "invalid collection resource" } }, .{}) };
 
     const data: *CollectionData = res.__payload;
-    data.lock.lockShared();
+    data.lock.lockSharedUncancelable(beam.context.io);
 
     if (@atomicLoad(bool, &data.closed, .seq_cst)) {
-        data.lock.unlockShared();
+        data.lock.unlockShared(beam.context.io);
         return .{ .err = beam.make(.{ .@"error", .{ beam.make(.failed_precondition, .{}), "collection is closed" } }, .{}) };
     }
 
@@ -56,8 +56,8 @@ pub fn close_collection(resource_term: beam.term) beam.term {
         return beam.make(.{ .@"error", .{ beam.make(.invalid_argument, .{}), "invalid collection resource" } }, .{});
 
     const data: *CollectionData = res.__payload;
-    data.lock.lock();
-    defer data.lock.unlock();
+    data.lock.lockUncancelable(beam.context.io);
+    defer data.lock.unlock(beam.context.io);
 
     if (data.closed) {
         return beam.make(.ok, .{});

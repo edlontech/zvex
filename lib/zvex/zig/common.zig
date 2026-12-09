@@ -1,9 +1,7 @@
 const std = @import("std");
 const beam = @import("beam");
 const e = @import("erl_nif");
-pub const zvec = @cImport({
-    @cInclude("zvec/c_api.h");
-});
+pub const zvec = @import("zvec");
 
 pub fn error_code_to_atom(code: zvec.zvec_error_code_t) beam.term {
     return switch (code) {

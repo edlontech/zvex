@@ -16,7 +16,7 @@ jobs:
       matrix:
         elixir: ["1.19.4"]
         otp: ["28.3"]
-        zig: ["0.15.2"]
+        zig: ["0.17.0"]
 
     env:
       ZVEX_BUILD: "true"
