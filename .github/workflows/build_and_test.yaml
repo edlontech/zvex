@@ -32,29 +32,26 @@ jobs:
           mix local.hex --force
           mix local.rebar --force
 
-      - name: Cache dependencies
-        id: mix-deps
+      # _build holds compiled deps for dev and test, zigler's own NIF and the
+      # project PLT; ~/.cache/zig keeps Zvex.Native rebuilds incremental.
+      - name: Cache build
+        id: build-cache
         uses: actions/cache@v6
         with:
-          path: deps
-          key: ${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('mise.toml') }}-deps-${{ hashFiles('mix.lock') }}
-
-      - name: Fetch and Compile Dependencies
-        if: steps.mix-deps.outputs.cache-hit != 'true'
-        run: |
-          mix deps.get
-          mix deps.compile
-
-      - name: PLT Cache
-        uses: actions/cache@v6
-        id: plt-cache
-        with:
-          key: ${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('mise.toml') }}-plts-${{ hashFiles('**/mix.lock') }}
           path: |
-            _plts/core
+            deps
+            _build
+            _plts
+            ~/.cache/zig
+          key: ${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('mise.toml') }}-build-${{ hashFiles('mix.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('mise.toml') }}-build-
+
+      - name: Fetch Dependencies
+        run: mix deps.get
 
       - name: Create PLTs
-        if: steps.plt-cache.outputs.cache-hit != 'true'
+        if: steps.build-cache.outputs.cache-hit != 'true'
         run: mix dialyzer --plt
 
       - name: Run Checks
