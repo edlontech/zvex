@@ -18,13 +18,15 @@ Elixir bindings for [zvec](https://github.com/alibaba/zvec), an in-process vecto
 
 Add `zvex` to your dependencies in `mix.exs`:
 
+<!-- x-release-please-start-version -->
 ```elixir
 def deps do
   [
-    {:zvex, "~> 0.1.0"}
+    {:zvex, "~> 0.4.8"}
   ]
 end
 ```
+<!-- x-release-please-end -->
 
 `zvex` ships precompiled NIFs for the targets listed below. On `mix deps.compile`, the matching artifact is downloaded from the GitHub Releases for this repo and verified via SHA-256 against the checksum file packaged with Hex. **No Zig, CMake, or C/C++ toolchain is required** when a precompiled artifact matches the host.
 
