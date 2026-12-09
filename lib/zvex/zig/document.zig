@@ -15,8 +15,10 @@ pub const PkArray = struct {
     count: usize,
     buf_size: usize,
 
+    /// Frees both buffers. An empty array still owns one pointer slot (see
+    /// `build_pk_array`), so at least one slot is freed.
     pub fn deinit(self: *PkArray) void {
-        std.heap.c_allocator.free(self.ptrs[0..self.count]);
+        std.heap.c_allocator.free(self.ptrs[0..@max(self.count, 1)]);
         std.heap.c_allocator.free(self.buf[0..self.buf_size]);
     }
 };
