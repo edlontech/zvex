@@ -265,7 +265,7 @@ defmodule Zvex.VectorTest do
 
     test "from_list/2 raises with sparse shorthand" do
       assert_raise FunctionClauseError, fn ->
-        Vector.from_list([1.0, 2.0], :sparse_fp32)
+        apply(Vector, :from_list, [[1.0, 2.0], :sparse_fp32])
       end
     end
 
@@ -284,7 +284,7 @@ defmodule Zvex.VectorTest do
       assert nnz == 2
 
       indices_size = 2 * 4
-      <<indices_bin::binary-size(indices_size), values_bin::binary>> = rest
+      <<indices_bin::binary-size(^indices_size), values_bin::binary>> = rest
 
       parsed_indices = for <<i::unsigned-little-32 <- indices_bin>>, do: i
       assert parsed_indices == [2, 7]
