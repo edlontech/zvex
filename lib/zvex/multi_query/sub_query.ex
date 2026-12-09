@@ -1,0 +1,128 @@
+defmodule Zvex.MultiQuery.SubQuery do
+  @moduledoc """
+  One similarity search inside a `Zvex.MultiQuery`.
+
+  A sub-query targets one vector field with a dense or sparse query vector
+  and contributes up to `num_candidates` hits to the reranker.
+
+  ## Example
+
+      alias Zvex.MultiQuery.SubQuery
+
+      SubQuery.new("dense", Zvex.Vector.from_list([0.1, 0.2, 0.3, 0.4], :fp32))
+      |> SubQuery.num_candidates(50)
+      |> SubQuery.hnsw(ef: 100)
+
+      SubQuery.new("sparse", Zvex.Vector.from_sparse([3, 17], [0.8, 0.4], :sparse_fp32))
+  """
+
+  alias Zvex.Vector
+
+  @enforce_keys [:field, :vector]
+  defstruct [:field, :vector, num_candidates: 10, params: nil]
+
+  @typedoc """
+  The query vector in the form the NIF consumes: dense data as-is, or sparse
+  data as little-endian u32 indices and f32 values.
+  """
+  @type vector :: {:dense, binary()} | {:sparse, indices :: binary(), values :: binary()}
+
+  @typedoc "A sub-query built with the fluent API."
+  @type t :: %__MODULE__{
+          field: String.t(),
+          vector: vector(),
+          num_candidates: pos_integer(),
+          params: nil | {:hnsw, keyword()} | {:ivf, keyword()} | {:flat, keyword()}
+        }
+
+  @doc """
+  Creates a sub-query against `field` with the given query vector.
+
+  Accepts a dense or sparse `Zvex.Vector`, or a plain list of numbers
+  (converted to `:fp32`). Sparse fp16 values are converted to f32, the only
+  sparse value type the zvec C API accepts for queries.
+  """
+  @spec new(String.t(), Vector.t() | [number()]) :: t()
+  def new(field, vector) when is_binary(field) do
+    %__MODULE__{field: field, vector: to_query_vector(vector)}
+  end
+
+  @doc "Sets how many hits this sub-query contributes to reranking (default `10`)."
+  @spec num_candidates(t(), pos_integer()) :: t()
+  def num_candidates(%__MODULE__{} = sub, n) when is_integer(n) and n > 0 do
+    %{sub | num_candidates: n}
+  end
+
+  @doc """
+  Selects HNSW search params.
+
+  ## Options
+
+  - `:ef` (search-time expansion factor), `:radius`, `:is_linear`, `:use_refiner`.
+  """
+  @spec hnsw(t(), keyword()) :: t()
+  def hnsw(%__MODULE__{} = sub, opts \\ []), do: %{sub | params: {:hnsw, opts}}
+
+  @doc """
+  Selects IVF search params.
+
+  ## Options
+
+  - `:nprobe` (partitions to scan), `:radius`, `:is_linear`, `:use_refiner`, `:scale_factor`.
+  """
+  @spec ivf(t(), keyword()) :: t()
+  def ivf(%__MODULE__{} = sub, opts \\ []), do: %{sub | params: {:ivf, opts}}
+
+  @doc """
+  Selects a brute-force flat scan for this sub-query.
+
+  ## Options
+
+  - `:radius`, `:use_refiner`.
+  """
+  @spec flat(t(), keyword()) :: t()
+  def flat(%__MODULE__{} = sub, opts \\ []), do: %{sub | params: {:flat, opts}}
+
+  defp to_query_vector(%Vector{type: :sparse_vector_fp32, data: data}) do
+    <<nnz::unsigned-little-64, indices::binary-size(nnz * 4), values::binary-size(nnz * 4)>> =
+      data
+
+    {:sparse, indices, values}
+  end
+
+  defp to_query_vector(%Vector{type: :sparse_vector_fp16} = vector) do
+    {indices, values} = Vector.to_sparse(vector)
+
+    unless Enum.all?(values, &is_float/1) do
+      raise ArgumentError, "sparse fp16 query vector contains non-finite values"
+    end
+
+    {:sparse, for(i <- indices, into: <<>>, do: <<i::unsigned-little-32>>),
+     for(v <- values, into: <<>>, do: <<v::little-float-32>>)}
+  end
+
+  defp to_query_vector(%Vector{data: data}), do: {:dense, data}
+  defp to_query_vector(list) when is_list(list), do: {:dense, Vector.from_list(list, :fp32).data}
+end
+
+defimpl Inspect, for: Zvex.MultiQuery.SubQuery do
+  import Inspect.Algebra
+
+  def inspect(%Zvex.MultiQuery.SubQuery{} = sub, opts) do
+    body =
+      [
+        concat(["field: ", to_doc(sub.field, opts)]),
+        concat(["vector: ", vector_doc(sub.vector)]),
+        concat(["num_candidates: ", to_doc(sub.num_candidates, opts)]),
+        if(sub.params, do: concat(["params: ", to_doc(sub.params, opts)]))
+      ]
+      |> Enum.reject(&is_nil/1)
+      |> Enum.intersperse(", ")
+      |> concat()
+
+    concat(["#Zvex.MultiQuery.SubQuery<", body, ">"])
+  end
+
+  defp vector_doc({:dense, bin}), do: "<#{byte_size(bin)} bytes>"
+  defp vector_doc({:sparse, idx, _}), do: "<sparse, #{div(byte_size(idx), 4)} entries>"
+end
