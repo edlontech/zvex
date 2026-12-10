@@ -1,6 +1,6 @@
 defmodule Zvex.Query do
   @moduledoc """
-  Fluent builder for zvec vector queries.
+  Fluent builder for zvec vector and full-text queries.
 
   ## Example
 
@@ -16,12 +16,26 @@ defmodule Zvex.Query do
       |> Query.hnsw(ef: 100)
       |> Query.execute(collection)
       # {:ok, [%Zvex.Query.Result{pk: _, score: _, doc_id: _, fields: %{}}]}
+
+  ## Full-text search
+
+  Set `match/2` or `query_string/2` instead of `vector/2` to search a field
+  with an `:fts` index. Results are ranked by BM25: higher scores are better
+  and come back first, unlike L2 distances from vector queries.
+
+      Query.new()
+      |> Query.field("content")
+      |> Query.match("machine learning")
+      |> Query.fts(default_operator: :and)
+      |> Query.top_k(5)
+      |> Query.execute(collection)
   """
 
   alias Zvex.Vector
 
   defstruct field: nil,
             vector: nil,
+            fts: nil,
             top_k: 10,
             filter: nil,
             output_fields: [],
@@ -29,16 +43,25 @@ defmodule Zvex.Query do
             include_doc_id: false,
             params: nil
 
-  @typedoc "A vector similarity search query built with the fluent API."
+  @typedoc "Full-text search text: natural language (`:match`) or a query expression (`:query_string`)."
+  @type fts :: nil | {:match, String.t()} | {:query_string, String.t()}
+
+  @typedoc "A vector similarity or full-text search query built with the fluent API."
   @type t :: %__MODULE__{
           field: String.t() | nil,
           vector: binary() | nil,
+          fts: fts(),
           top_k: pos_integer(),
           filter: String.t() | nil,
           output_fields: [String.t()],
           include_vector: boolean(),
           include_doc_id: boolean(),
-          params: nil | {:hnsw, keyword()} | {:ivf, keyword()} | {:flat, keyword()}
+          params:
+            nil
+            | {:hnsw, keyword()}
+            | {:ivf, keyword()}
+            | {:flat, keyword()}
+            | {:fts, keyword()}
         }
 
   @doc "Creates a new query with default values (`top_k: 10`, no filter, no output fields)."
@@ -72,6 +95,30 @@ defmodule Zvex.Query do
   def vector(%__MODULE__{} = query, list) when is_list(list) do
     vec = Vector.from_list(list, :fp32)
     %{query | vector: vec.data}
+  end
+
+  @doc """
+  Searches an `:fts` field with natural-language text instead of a vector.
+
+  The text is tokenized with the field's tokenizer and filters; terms are
+  combined with the default operator (`:or` unless `fts/2` sets `:and`).
+  Replaces any text set by `query_string/2`. Text that yields no tokens (for
+  example `"!!!"`) returns `{:ok, []}`.
+  """
+  @spec match(t(), String.t()) :: t()
+  def match(%__MODULE__{} = query, text) when is_binary(text) do
+    %{query | fts: {:match, text}}
+  end
+
+  @doc """
+  Searches an `:fts` field with a query expression instead of a vector.
+
+  Supports `+required`, `-excluded`, `"exact phrase"`, `AND`, `OR`, `NOT` and
+  parentheses. Replaces any text set by `match/2`.
+  """
+  @spec query_string(t(), String.t()) :: t()
+  def query_string(%__MODULE__{} = query, expr) when is_binary(expr) do
+    %{query | fts: {:query_string, expr}}
   end
 
   @doc "Sets the maximum number of nearest neighbors to return (default `10`)."
@@ -132,6 +179,18 @@ defmodule Zvex.Query do
     %{query | params: {:ivf, opts}}
   end
 
+  @doc """
+  Sets full-text search params. Replaces `hnsw/2`, `ivf/2` or `flat/2` params.
+
+  ## Options
+
+  - `:default_operator` - how adjacent bare terms combine: `:or` (zvec default) or `:and`.
+  """
+  @spec fts(t(), keyword()) :: t()
+  def fts(%__MODULE__{} = query, opts \\ []) do
+    %{query | params: {:fts, opts}}
+  end
+
   @doc "Selects brute-force flat scan. Guarantees exact results at the cost of speed."
   @spec flat(t(), keyword()) :: t()
   def flat(%__MODULE__{} = query, opts \\ []) do
@@ -141,8 +200,10 @@ defmodule Zvex.Query do
   @doc """
   Executes the query against the given collection.
 
-  Both `field/2` and `vector/2` must be set before calling this function.
-  Returns a list of `Zvex.Query.Result` structs sorted by score (closest first).
+  `field/2` and exactly one of `vector/2` or `match/2`/`query_string/2` must
+  be set before calling this function. Returns a list of `Zvex.Query.Result`
+  structs sorted by score (closest first for vectors, highest BM25 first for
+  text).
   """
   @spec execute(t(), Zvex.Collection.t()) ::
           {:ok, [Zvex.Query.Result.t()]} | {:error, Zvex.Error.t()}
@@ -169,8 +230,14 @@ defmodule Zvex.Query do
     {:error, Zvex.Error.Invalid.Argument.exception(message: "query field must be set")}
   end
 
-  defp validate(%__MODULE__{vector: nil}) do
-    {:error, Zvex.Error.Invalid.Argument.exception(message: "query vector must be set")}
+  defp validate(%__MODULE__{vector: nil, fts: nil}) do
+    {:error,
+     Zvex.Error.Invalid.Argument.exception(message: "query vector or fts text must be set")}
+  end
+
+  defp validate(%__MODULE__{vector: vector, fts: fts}) when vector != nil and fts != nil do
+    {:error,
+     Zvex.Error.Invalid.Argument.exception(message: "query cannot set both a vector and fts text")}
   end
 
   defp validate(%__MODULE__{}), do: :ok
@@ -179,6 +246,7 @@ defmodule Zvex.Query do
     %{
       field: query.field,
       vector: query.vector,
+      fts: query.fts,
       top_k: query.top_k,
       filter: query.filter,
       output_fields: query.output_fields,
@@ -201,6 +269,7 @@ defimpl Inspect, for: Zvex.Query do
         kv("field", q.field, opts),
         kv("top_k", q.top_k, opts),
         vector_kv(q.vector),
+        kv("fts", q.fts, opts),
         kv("filter", q.filter, opts),
         kv("params", q.params, opts),
         list_kv("output_fields", q.output_fields, opts),

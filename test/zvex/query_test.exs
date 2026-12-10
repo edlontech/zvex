@@ -112,5 +112,28 @@ defmodule Zvex.QueryTest do
       assert {:error, err} = Query.execute(q, coll)
       assert err.message =~ "vector"
     end
+
+    test "returns error when both a vector and fts text are set" do
+      coll = %Zvex.Collection{ref: nil, path: "/tmp"}
+      q = Query.new() |> Query.field("content") |> Query.vector([1.0]) |> Query.match("a")
+      assert {:error, %Zvex.Error.Invalid.Argument{}} = Query.execute(q, coll)
+    end
+  end
+
+  describe "match/2, query_string/2, fts/2" do
+    test "set the fts text and replace each other" do
+      q = Query.new() |> Query.match("machine learning")
+      assert q.fts == {:match, "machine learning"}
+      assert (q |> Query.query_string("+a -b")).fts == {:query_string, "+a -b"}
+    end
+
+    test "fts/2 shares the params slot with hnsw/2" do
+      q = Query.new() |> Query.hnsw(ef: 10) |> Query.fts(default_operator: :and)
+      assert q.params == {:fts, [default_operator: :and]}
+    end
+
+    test "inspect shows the fts text" do
+      assert inspect(Query.new() |> Query.match("hello")) =~ ~s(fts: {:match, "hello"})
+    end
   end
 end

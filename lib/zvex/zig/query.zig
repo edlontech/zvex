@@ -36,11 +36,16 @@ pub fn collection_query(resource_term: beam.term, query_map: beam.term) beam.ter
         }
     }
 
-    const vector_term = common.get_map_value(query_map, "vector") orelse {
-        zvec.zvec_vector_query_destroy(query);
-        return beam.make(.{ .@"error", .{ beam.make(.invalid_argument, .{}), "missing vector" } }, .{});
-    };
-    {
+    if (has_fts(query_map)) {
+        if (apply_fts(query, zvec.zvec_vector_query_set_fts, query_map)) |err| {
+            zvec.zvec_vector_query_destroy(query);
+            return err;
+        }
+    } else {
+        const vector_term = common.get_map_value(query_map, "vector") orelse {
+            zvec.zvec_vector_query_destroy(query);
+            return beam.make(.{ .@"error", .{ beam.make(.invalid_argument, .{}), "missing vector" } }, .{});
+        };
         var vec_bin: e.ErlNifBinary = undefined;
         if (e.enif_inspect_binary(beam.context.env, vector_term.v, &vec_bin) == 0) {
             zvec.zvec_vector_query_destroy(query);
@@ -76,7 +81,7 @@ pub fn collection_query(resource_term: beam.term, query_map: beam.term) beam.ter
         return err;
     }
 
-    if (apply_params(query, zvec.zvec_vector_query_set_hnsw_params, zvec.zvec_vector_query_set_ivf_params, query_map)) |err| {
+    if (apply_params(query, zvec.zvec_vector_query_set_hnsw_params, zvec.zvec_vector_query_set_ivf_params, zvec.zvec_vector_query_set_fts_params, query_map)) |err| {
         zvec.zvec_vector_query_destroy(query);
         return err;
     }
@@ -170,7 +175,7 @@ pub fn collection_group_by_query(resource_term: beam.term, query_map: beam.term)
     if (apply_filter(q, zvec.zvec_group_by_vector_query_set_filter, query_map)) |err| return err;
     if (apply_output_fields(q, zvec.zvec_group_by_vector_query_set_output_fields, query_map)) |err| return err;
     if (apply_bool(q, zvec.zvec_group_by_vector_query_set_include_vector, query_map, "include_vector")) |err| return err;
-    if (apply_params(q, zvec.zvec_group_by_vector_query_set_hnsw_params, null, query_map)) |err| return err;
+    if (apply_params(q, zvec.zvec_group_by_vector_query_set_hnsw_params, null, null, query_map)) |err| return err;
 
     zvec.zvec_clear_error();
     var groups: [*c]zvec.zvec_group_result_t = null;
@@ -251,7 +256,7 @@ fn add_sub_query(mq: *zvec.zvec_multi_query_t, sub_map: beam.term) ?beam.term {
         }
     }
 
-    if (apply_params(sub, zvec.zvec_sub_query_set_hnsw_params, zvec.zvec_sub_query_set_ivf_params, sub_map)) |err| return err;
+    if (apply_params(sub, zvec.zvec_sub_query_set_hnsw_params, zvec.zvec_sub_query_set_ivf_params, null, sub_map)) |err| return err;
 
     zvec.zvec_clear_error();
     return check(zvec.zvec_multi_query_add_sub_query(mq, sub));
@@ -378,11 +383,47 @@ fn apply_output_fields(target: anytype, comptime set_output_fields: anytype, map
     return null;
 }
 
-/// Applies the optional `"params"` tuple (`{:hnsw | :ivf | :flat, map}`) of
-/// `map` to `target`. The setters take ownership of the params on success; on
-/// failure the params are freed here. Pass `null` as `set_ivf` to reject IVF
-/// params with an invalid-argument error.
-fn apply_params(target: anytype, comptime set_hnsw: anytype, comptime set_ivf: anytype, map: beam.term) ?beam.term {
+/// True when the `"fts"` key of `map` holds text (anything but absent or `nil`).
+fn has_fts(map: beam.term) bool {
+    const term = common.get_map_value(map, "fts") orelse return false;
+    return !common.atom_eql(term, "nil");
+}
+
+/// Applies the `"fts"` tuple (`{:match | :query_string, text}`) of `map` to
+/// `target` via `set_fts`. The setter copies the payload, so the local one is
+/// always destroyed here.
+fn apply_fts(target: anytype, comptime set_fts: anytype, map: beam.term) ?beam.term {
+    const term = common.get_map_value(map, "fts") orelse return invalid_arg("invalid fts");
+    var arity: c_int = undefined;
+    var tuple: [*c]const e.ErlNifTerm = undefined;
+    if (e.enif_get_tuple(beam.context.env, term.v, &arity, &tuple) != 1 or arity != 2) return invalid_arg("invalid fts");
+    const kind = beam.term{ .v = tuple[0] };
+    const is_match = common.atom_eql(kind, "match");
+    if (!is_match and !common.atom_eql(kind, "query_string")) return invalid_arg("invalid fts");
+
+    var buf: [65536]u8 = undefined;
+    const text = common.copy_binary_as_cstr(beam.term{ .v = tuple[1] }, &buf) catch |err| {
+        return common.cstr_error_term(err, switch (err) {
+            common.CstrError.NotBinary => "fts text must be a binary",
+            common.CstrError.ContainsNul => "fts text contains a NUL byte",
+            common.CstrError.TooLong => "fts text exceeds 65535 bytes",
+        });
+    };
+
+    const fts = zvec.zvec_fts_create() orelse return alloc_error("failed to allocate fts");
+    defer zvec.zvec_fts_destroy(fts);
+    zvec.zvec_clear_error();
+    const rc = if (is_match) zvec.zvec_fts_set_match_string(fts, text) else zvec.zvec_fts_set_query_string(fts, text);
+    if (check(rc)) |err| return err;
+    zvec.zvec_clear_error();
+    return check(set_fts(target, fts));
+}
+
+/// Applies the optional `"params"` tuple (`{:hnsw | :ivf | :flat | :fts, map}`)
+/// of `map` to `target`. The setters take ownership of the params on success;
+/// on failure the params are freed here. Pass `null` as `set_ivf` or `set_fts`
+/// to reject those params with an invalid-argument error.
+fn apply_params(target: anytype, comptime set_hnsw: anytype, comptime set_ivf: anytype, comptime set_fts: anytype, map: beam.term) ?beam.term {
     const params_term = common.get_map_value(map, "params") orelse return null;
     if (common.atom_eql(params_term, "nil")) return null;
 
@@ -443,6 +484,22 @@ fn apply_params(target: anytype, comptime set_hnsw: anytype, comptime set_ivf: a
             const rc = set_ivf(target, ivf);
             if (rc != zvec.ZVEC_OK) {
                 zvec.zvec_query_params_ivf_destroy(ivf);
+                return common.make_error_result(rc);
+            }
+        }
+    } else if (common.atom_eql(type_term, "fts")) {
+        if (@TypeOf(set_fts) == @TypeOf(null)) {
+            return invalid_arg("fts params are not supported for this query");
+        } else {
+            var op: ?[*:0]const u8 = null;
+            if (common.get_map_value(opts_map, "default_operator")) |t| {
+                op = if (common.atom_eql(t, "and")) "and" else if (common.atom_eql(t, "or")) "or" else return invalid_arg("default_operator must be :and or :or");
+            }
+            const fts_params = zvec.zvec_query_params_fts_create(op) orelse return alloc_error("failed to allocate fts params");
+            zvec.zvec_clear_error();
+            const rc = set_fts(target, fts_params);
+            if (rc != zvec.ZVEC_OK) {
+                zvec.zvec_query_params_fts_destroy(fts_params);
                 return common.make_error_result(rc);
             }
         }

@@ -252,6 +252,22 @@ Search algorithm options:
 |> Zvex.Query.flat()
 ```
 
+Full-text search on an `:fts` field (BM25, higher scores first):
+
+```elixir
+Zvex.Query.new()
+|> Zvex.Query.field("content")
+|> Zvex.Query.match("machine learning")
+|> Zvex.Query.fts(default_operator: :and)
+|> Zvex.Query.execute!(collection)
+
+# Boolean expression: required, excluded and phrase terms
+Zvex.Query.new()
+|> Zvex.Query.field("content")
+|> Zvex.Query.query_string(~s(+learning -neural "vector search"))
+|> Zvex.Query.execute!(collection)
+```
+
 ## Error Handling
 
 All fallible functions come in two forms: `fun/n` returns `{:ok, result}` or `{:error, error}`, and `fun!/n` raises on failure.
