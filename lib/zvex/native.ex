@@ -62,6 +62,7 @@ defmodule Zvex.Native do
       collection_get_options: [:dirty_cpu, arity: 1],
       collection_get_schema: 1,
       collection_get_stats: 1,
+      collection_group_by_query: [:dirty_cpu, arity: 2],
       collection_has_field: [:dirty_cpu, arity: 2],
       collection_has_index: [:dirty_cpu, arity: 2],
       collection_insert: [:dirty_cpu, arity: 2],

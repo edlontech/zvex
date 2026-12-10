@@ -138,6 +138,73 @@ pub fn collection_multi_query(resource_term: beam.term, query_map: beam.term) be
     return results_to_term(result_docs, result_count);
 }
 
+/// Runs a vector query grouped by a scalar field. Returns
+/// `{:ok, [{group_value, [result_map]}]}` in zvec's group order. Every native
+/// object is created and freed within the call.
+pub fn collection_group_by_query(resource_term: beam.term, query_map: beam.term) beam.term {
+    var guard = switch (resource.open_collection(resource_term)) {
+        .err => |err| return err,
+        .ok => |g| g,
+    };
+    defer guard.release();
+
+    const q = zvec.zvec_group_by_vector_query_create() orelse return alloc_error("failed to allocate group-by query");
+    defer zvec.zvec_group_by_vector_query_destroy(q);
+
+    if (set_name(q, zvec.zvec_group_by_vector_query_set_field_name, query_map, "field")) |err| return err;
+    if (set_name(q, zvec.zvec_group_by_vector_query_set_group_by_field_name, query_map, "group_by")) |err| return err;
+
+    const vector_term = common.get_map_value(query_map, "vector") orelse return invalid_arg("missing vector");
+    var vec_bin: e.ErlNifBinary = undefined;
+    if (e.enif_inspect_binary(beam.context.env, vector_term.v, &vec_bin) == 0) return invalid_arg("invalid vector binary");
+    zvec.zvec_clear_error();
+    if (check(zvec.zvec_group_by_vector_query_set_query_vector(q, vec_bin.data, vec_bin.size))) |err| return err;
+
+    const groups_term = common.get_map_value(query_map, "groups") orelse return invalid_arg("invalid groups");
+    const group_count = common.get_int_from_term(u32, groups_term) orelse return invalid_arg("invalid groups");
+    const per_group_term = common.get_map_value(query_map, "per_group") orelse return invalid_arg("invalid per_group");
+    const per_group = common.get_int_from_term(u32, per_group_term) orelse return invalid_arg("invalid per_group");
+    zvec.zvec_clear_error();
+    if (check(zvec.zvec_group_by_vector_query_set_group_count(q, group_count))) |err| return err;
+    zvec.zvec_clear_error();
+    if (check(zvec.zvec_group_by_vector_query_set_topk_per_group(q, per_group))) |err| return err;
+
+    if (apply_filter(q, zvec.zvec_group_by_vector_query_set_filter, query_map)) |err| return err;
+    if (apply_output_fields(q, zvec.zvec_group_by_vector_query_set_output_fields, query_map)) |err| return err;
+    if (common.get_map_value(query_map, "include_vector")) |iv_term| {
+        _ = zvec.zvec_group_by_vector_query_set_include_vector(q, common.atom_eql(iv_term, "true"));
+    }
+    if (apply_params(q, zvec.zvec_group_by_vector_query_set_hnsw_params, null, query_map)) |err| return err;
+
+    zvec.zvec_clear_error();
+    var groups: [*c]zvec.zvec_group_result_t = null;
+    var count: usize = 0;
+    const rc = zvec.zvec_collection_group_by_query(guard.ptr, q, &groups, &count);
+    if (rc != zvec.ZVEC_OK) return common.make_error_result(rc);
+    // Group docs are owned by the group array: never pass them to zvec_docs_free.
+    defer zvec.zvec_group_results_free(groups, count);
+
+    var list = beam.make_empty_list(.{});
+    var i: usize = count;
+    while (i > 0) {
+        i -= 1;
+        const g = groups[i];
+        const value: []const u8 = if (g.group_by_value) |v| std.mem.span(@as([*:0]const u8, @ptrCast(v))) else "";
+        const pair = beam.make(.{ value, docs_to_list(@ptrCast(g.docs), g.doc_count) }, .{});
+        list = beam.make_list_cell(pair, list, .{});
+    }
+    return beam.make(.{ .ok, list }, .{});
+}
+
+/// Sets a field name read from `key` of `map` via `setter`.
+fn set_name(target: anytype, comptime setter: anytype, map: beam.term, comptime key: []const u8) ?beam.term {
+    const term = common.get_map_value(map, key) orelse return invalid_arg("missing " ++ key);
+    var buf: [4096]u8 = undefined;
+    const cstr = common.get_binary_as_cstr(term, &buf) orelse return invalid_arg("invalid " ++ key ++ " name");
+    zvec.zvec_clear_error();
+    return check(setter(target, cstr));
+}
+
 /// Converts a zvec result array to `{:ok, [result_map]}` and frees it.
 fn results_to_term(result_docs: [*c]?*zvec.zvec_doc_t, result_count: usize) beam.term {
     const results_list = docs_to_list(result_docs, result_count);

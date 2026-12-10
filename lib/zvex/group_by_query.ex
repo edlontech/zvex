@@ -34,9 +34,11 @@ defmodule Zvex.GroupByQuery do
   - `doc_id` in results is unspecified: the zvec C API cannot request it for
     group-by queries.
   - Supported vector index types are HNSW and FLAT; zvec rejects group-by on
-    IVF indexes. Only dense query vectors are supported.
+    IVF indexes once the index is built (data not yet optimized into the
+    index is still searched). Only dense query vectors are supported.
   """
 
+  alias Zvex.GroupByQuery.Group
   alias Zvex.Vector
 
   @enforce_keys [:field, :vector, :group_by]
@@ -123,7 +125,11 @@ defmodule Zvex.GroupByQuery do
   def hnsw(%__MODULE__{} = q, opts \\ []), do: %{q | params: {:hnsw, opts}}
 
   @doc """
-  Selects a brute-force flat scan.
+  Selects a brute-force flat scan on an HNSW-indexed field.
+
+  On a FLAT-indexed field, do not set params: zvec 0.9.0 rejects these with
+  `Zvex.Error.Invalid.Argument` ("query params type mismatch"), and a FLAT
+  index already scans linearly.
 
   ## Options
 
@@ -131,6 +137,29 @@ defmodule Zvex.GroupByQuery do
   """
   @spec flat(t(), keyword()) :: t()
   def flat(%__MODULE__{} = q, opts \\ []), do: %{q | params: {:flat, opts}}
+
+  @doc """
+  Executes the group-by query against the given collection.
+
+  Returns `Zvex.GroupByQuery.Group` structs, best group first. zvec validates
+  the query: an unknown vector or group-by field, an array or vector group-by
+  field, an IVF-indexed vector field, or `use_refiner: true` return
+  `{:error, Zvex.Error.t()}`. On a collection with no data zvec returns
+  `{:ok, []}` before validating the group-by field.
+  """
+  @spec execute(t(), Zvex.Collection.t()) :: {:ok, [Group.t()]} | {:error, Zvex.Error.t()}
+  def execute(%__MODULE__{} = q, %Zvex.Collection{} = collection) do
+    case Zvex.Native.collection_group_by_query(collection.ref, to_native_map(q)) do
+      {:ok, groups} -> {:ok, Enum.map(groups, &Group.from_native/1)}
+      {:error, _} = err -> Zvex.Error.from_native(err)
+    end
+  end
+
+  @doc "Like `execute/2` but raises on error."
+  @spec execute!(t(), Zvex.Collection.t()) :: [Group.t()]
+  def execute!(q, collection) do
+    execute(q, collection) |> Zvex.Error.unwrap!()
+  end
 
   @doc false
   @spec to_native_map(t()) :: map()
