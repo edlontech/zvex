@@ -128,9 +128,18 @@ defmodule Zvex.FtsIntegrationTest do
 
       coll = new_collection(test_dir, "coll", schema)
 
+      doc =
+        Document.new()
+        |> Document.put_pk("a")
+        |> Document.put("id", "a")
+        |> Document.put("content", "Indexed after insert")
+
+      assert {:ok, %{success: 1}} = Collection.insert(coll, doc)
+
       assert :ok = Collection.create_index(coll, "content", type: :fts, filters: [:lowercase])
       assert Collection.has_index?(coll, "content")
       assert %IndexParams{type: :fts, filters: [:lowercase]} = content_index(coll)
+      assert pks(text_query() |> Query.match("indexed") |> Query.execute(coll)) == ["a"]
     end
 
     test "unknown tokenizer is rejected", %{test_dir: test_dir} do
@@ -139,6 +148,13 @@ defmodule Zvex.FtsIntegrationTest do
                  Path.join(test_dir, "coll"),
                  schema(type: :fts, tokenizer: :nope)
                )
+    end
+
+    test "filter names with a NUL byte are rejected", %{test_dir: test_dir} do
+      index = [type: :fts, filters: [:"lowercase\0bogus"]]
+
+      assert {:error, %Zvex.Error.Invalid.Argument{}} =
+               Collection.create(Path.join(test_dir, "coll"), schema(index))
     end
   end
 
@@ -191,7 +207,7 @@ defmodule Zvex.FtsIntegrationTest do
 
     test "repeated fts execution is stable", %{coll: coll} do
       q = text_query() |> Query.match("machine learning") |> Query.fts(default_operator: :and)
-      expected = Query.execute(q, coll)
+      assert {:ok, [_ | _]} = expected = Query.execute(q, coll)
 
       for _ <- 1..200, do: assert(Query.execute(q, coll) == expected)
     end

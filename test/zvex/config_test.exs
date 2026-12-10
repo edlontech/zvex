@@ -105,8 +105,10 @@ defmodule Zvex.ConfigTest do
       assert {:ok, _} = Config.validate(config)
       assert Config.to_native_map(config) == %{fts_brute_force_by_keys_ratio: 0.2}
 
-      bad = Config.new() |> Config.fts_brute_force_by_keys_ratio(-0.1)
-      assert {:error, %Zvex.Error.Invalid.Argument{}} = Config.validate(bad)
+      for bad <- [-0.1, 1.5, 1] do
+        config = Config.new() |> Config.fts_brute_force_by_keys_ratio(bad)
+        assert {:error, %Zvex.Error.Invalid.Argument{}} = Config.validate(config)
+      end
     end
 
     test "rejects invalid log level" do

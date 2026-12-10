@@ -108,6 +108,11 @@ fn set_fts_params(params: *zvec.zvec_index_params_t, index_map: beam.term) ?beam
     if (common.get_map_value(index_map, "filters")) |list| {
         var arr = document.build_pk_array(list) orelse return invalid_arg("filters must be a list of strings");
         defer arr.deinit();
+        // zvec copies each name up to its first NUL, so an embedded NUL would
+        // silently truncate it ("lowercase\0x" would become "lowercase").
+        var copied: usize = 0;
+        for (0..arr.count) |i| copied += std.mem.len(arr.ptrs[i]) + 1;
+        if (arr.count > 0 and copied != arr.buf_size) return invalid_arg("filter names must not contain NUL bytes");
         const f = zvec.zvec_string_array_create(arr.count) orelse
             return beam.make(.{ .@"error", .{ beam.make(.resource_exhausted, .{}), "failed to allocate filters" } }, .{});
         filters = f;
