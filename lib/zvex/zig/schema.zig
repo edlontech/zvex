@@ -5,6 +5,7 @@ const common = @import("common.zig");
 const zvec = common.zvec;
 const types = @import("types.zig");
 const resource = @import("resource.zig");
+const document = @import("document.zig");
 
 fn create_collection_options(opts_map: beam.term) ?*zvec.zvec_collection_options_t {
     const options = zvec.zvec_collection_options_create();
@@ -77,11 +78,95 @@ pub fn build_index_params(index_map: beam.term, out: *?*zvec.zvec_index_params_t
         _ = zvec.zvec_index_params_set_invert_params(params, range_opt, wildcard);
     }
 
+    if (idx_type == zvec.ZVEC_INDEX_TYPE_FTS) {
+        if (set_fts_params(params, index_map)) |err| {
+            zvec.zvec_index_params_destroy(params);
+            return err;
+        }
+    }
+
     out.* = params;
     return beam.make(.ok, .{});
 }
 
+fn invalid_arg(msg: []const u8) beam.term {
+    return beam.make(.{ .@"error", .{ beam.make(.invalid_argument, .{}), msg } }, .{});
+}
+
+/// Applies the optional `tokenizer`, `filters` and `extra_params` keys of
+/// `index_map` to FTS index params. Absent keys keep zvec's defaults. Returns
+/// an error term on failure; never destroys `params`.
+fn set_fts_params(params: *zvec.zvec_index_params_t, index_map: beam.term) ?beam.term {
+    var tok_buf: [256]u8 = undefined;
+    var tokenizer: ?[*:0]const u8 = null;
+    if (common.get_map_value(index_map, "tokenizer")) |t| {
+        tokenizer = common.get_binary_as_cstr(t, &tok_buf) orelse return invalid_arg("invalid tokenizer");
+    }
+
+    var filters: ?*zvec.zvec_string_array_t = null;
+    defer if (filters) |f| zvec.zvec_string_array_destroy(f);
+    if (common.get_map_value(index_map, "filters")) |list| {
+        var arr = document.build_pk_array(list) orelse return invalid_arg("filters must be a list of strings");
+        defer arr.deinit();
+        const f = zvec.zvec_string_array_create(arr.count) orelse
+            return beam.make(.{ .@"error", .{ beam.make(.resource_exhausted, .{}), "failed to allocate filters" } }, .{});
+        filters = f;
+        for (0..arr.count) |i| zvec.zvec_string_array_add(f, i, arr.ptrs[i]);
+    }
+
+    var extra_buf: [65536]u8 = undefined;
+    var extra: ?[*:0]const u8 = null;
+    if (common.get_map_value(index_map, "extra_params")) |t| {
+        extra = common.copy_binary_as_cstr(t, &extra_buf) catch |err| {
+            return common.cstr_error_term(err, switch (err) {
+                common.CstrError.NotBinary => "extra_params must be a map or a JSON string",
+                common.CstrError.ContainsNul => "extra_params contains a NUL byte",
+                common.CstrError.TooLong => "extra_params exceeds 65535 bytes",
+            });
+        };
+    }
+
+    zvec.zvec_clear_error();
+    const rc = zvec.zvec_index_params_set_fts_params(params, tokenizer, filters, extra);
+    if (rc != zvec.ZVEC_OK) return common.make_error_result(rc);
+    return null;
+}
+
 const FieldSchemaResult = struct { result: beam.term, field_schema: ?*zvec.zvec_field_schema_t };
+
+/// Builds `%{type: :fts, tokenizer: atom, filters: [atom], extra_params: binary}`
+/// from FTS index params. Tokenizer and filter names come from zvec's fixed
+/// set, so turning them into atoms cannot grow the atom table without bound.
+fn fts_index_to_term(idx_params: ?*const zvec.zvec_index_params_t, type_atom: beam.term) beam.term {
+    var tokenizer: [*c]const u8 = null;
+    var filters: ?*zvec.zvec_string_array_t = null;
+    var extra: [*c]const u8 = null;
+    _ = zvec.zvec_index_params_get_fts_params(idx_params, &tokenizer, @ptrCast(&filters), &extra);
+    defer if (filters) |f| zvec.zvec_string_array_destroy(f);
+
+    var filter_list = beam.make_empty_list(.{});
+    if (filters) |f| {
+        var i: usize = f.count;
+        while (i > 0) {
+            i -= 1;
+            const s = f.strings[i];
+            const name: []const u8 = if (s.data) |d| @as([*]const u8, @ptrCast(d))[0..s.length] else "";
+            filter_list = beam.make_list_cell(beam.make_into_atom(name, .{}), filter_list, .{});
+        }
+    }
+
+    return beam.make(.{
+        .type = type_atom,
+        .tokenizer = beam.make_into_atom(cstr_slice(tokenizer), .{}),
+        .filters = filter_list,
+        .extra_params = cstr_slice(extra),
+    }, .{});
+}
+
+fn cstr_slice(ptr: [*c]const u8) []const u8 {
+    if (ptr == null) return "";
+    return std.mem.span(@as([*:0]const u8, @ptrCast(ptr)));
+}
 
 pub fn build_field_schema(field_map: beam.term) FieldSchemaResult {
     const fname_term = common.get_map_value(field_map, "name") orelse
@@ -383,6 +468,14 @@ pub fn collection_get_schema(resource_term: beam.term) beam.term {
                         .nullable = is_nullable,
                         .dimension = @as(u32, dim),
                         .index = index_map,
+                    }, .{});
+                } else if (idx_type == zvec.ZVEC_INDEX_TYPE_FTS) {
+                    field_entry = beam.make(.{
+                        .name = fname_term,
+                        .data_type = dt_atom,
+                        .nullable = is_nullable,
+                        .dimension = @as(u32, dim),
+                        .index = fts_index_to_term(idx_params, idx_type_atom),
                     }, .{});
                 } else {
                     const index_map = beam.make(.{

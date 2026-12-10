@@ -89,6 +89,7 @@ pub fn atom_to_index_type(term_val: beam.term) ?zvec.zvec_index_type_t {
     if (common.atom_eql(term_val, "ivf")) return zvec.ZVEC_INDEX_TYPE_IVF;
     if (common.atom_eql(term_val, "flat")) return zvec.ZVEC_INDEX_TYPE_FLAT;
     if (common.atom_eql(term_val, "invert")) return zvec.ZVEC_INDEX_TYPE_INVERT;
+    if (common.atom_eql(term_val, "fts")) return zvec.ZVEC_INDEX_TYPE_FTS;
     return null;
 }
 
@@ -98,6 +99,7 @@ pub fn index_type_to_atom(it: zvec.zvec_index_type_t) beam.term {
         zvec.ZVEC_INDEX_TYPE_IVF => beam.make(.ivf, .{}),
         zvec.ZVEC_INDEX_TYPE_FLAT => beam.make(.flat, .{}),
         zvec.ZVEC_INDEX_TYPE_INVERT => beam.make(.invert, .{}),
+        zvec.ZVEC_INDEX_TYPE_FTS => beam.make(.fts, .{}),
         else => beam.make(.undefined, .{}),
     };
 }

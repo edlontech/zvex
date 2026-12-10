@@ -287,13 +287,14 @@ defmodule Zvex.Collection do
   Creates an index on `field_name`.
 
   `opts` are index-specific parameters (e.g. `type`, `metric`, `m`,
-  `ef_construction`). See `Zvex.Collection.Schema.IndexParams` for the
+  `ef_construction`, or `type: :fts` with `tokenizer`, `filters` and
+  `extra_params`). See `Zvex.Collection.Schema.IndexParams` for the
   full list of supported options.
   """
   @spec create_index(t(), String.t(), keyword()) :: :ok | {:error, Zvex.Error.t()}
   def create_index(%__MODULE__{} = collection, field_name, opts)
       when is_binary(field_name) and is_list(opts) do
-    index_map = Map.new(opts)
+    index_map = opts |> Map.new() |> IndexParams.to_native()
 
     case Zvex.Native.collection_create_index(collection.ref, field_name, index_map) do
       :ok -> :ok
@@ -641,18 +642,14 @@ defmodule Zvex.Collection do
           }
 
           case field.index do
-            nil -> base
-            %IndexParams{} = idx -> Map.put(base, :index, index_params_to_map(idx))
+            nil ->
+              base
+
+            %IndexParams{} = idx ->
+              Map.put(base, :index, idx |> Map.from_struct() |> IndexParams.to_native())
           end
         end)
     }
-  end
-
-  defp index_params_to_map(%IndexParams{} = idx) do
-    idx
-    |> Map.from_struct()
-    |> Enum.reject(fn {_k, v} -> is_nil(v) end)
-    |> Map.new()
   end
 
   defp native_map_to_schema(schema_map) do
@@ -676,7 +673,10 @@ defmodule Zvex.Collection do
                 n_iters: Map.get(idx_map, :n_iters),
                 use_soar: Map.get(idx_map, :use_soar),
                 enable_range_opt: Map.get(idx_map, :enable_range_opt),
-                enable_wildcard: Map.get(idx_map, :enable_wildcard)
+                enable_wildcard: Map.get(idx_map, :enable_wildcard),
+                tokenizer: Map.get(idx_map, :tokenizer),
+                filters: Map.get(idx_map, :filters),
+                extra_params: decode_extra_params(Map.get(idx_map, :extra_params))
               }
           end
 
@@ -696,6 +696,10 @@ defmodule Zvex.Collection do
       max_doc_count_per_segment: Map.get(schema_map, :max_doc_count_per_segment)
     }
   end
+
+  defp decode_extra_params(nil), do: nil
+  defp decode_extra_params(""), do: nil
+  defp decode_extra_params(json) when is_binary(json), do: JSON.decode!(json)
 end
 
 defimpl Inspect, for: Zvex.Collection do

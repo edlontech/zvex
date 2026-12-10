@@ -148,6 +148,7 @@ schema =
 | `:ivf` | Large-scale partitioned search | `:metric`, `:n_list`, `:n_iters`, `:use_soar`, `:quantize` |
 | `:flat` | Exact brute-force search | `:metric`, `:quantize` |
 | `:invert` | Scalar field filtering | `:enable_range_opt`, `:enable_wildcard` |
+| `:fts` | Full-text search on `:string` fields (BM25) | `:tokenizer`, `:filters`, `:extra_params` |
 
 ### Collections
 

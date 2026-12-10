@@ -217,6 +217,19 @@ defmodule Zvex.Collection.SchemaTest do
       assert {:error, %Zvex.Error.Invalid.Argument{}} = Schema.validate(schema)
     end
 
+    test "accepts fts index on string field only" do
+      ok = minimal_schema() |> Schema.add_field("body", :string, index: [type: :fts])
+      assert :ok = Schema.validate(ok)
+
+      for {type, opts} <- [int32: [], vector_fp32: [dimension: 4]] do
+        schema =
+          minimal_schema()
+          |> Schema.add_field("f", type, Keyword.put(opts, :index, type: :fts))
+
+        assert {:error, %Zvex.Error.Invalid.Argument{}} = Schema.validate(schema)
+      end
+    end
+
     test "rejects negative max_doc_count_per_segment" do
       schema = minimal_schema() |> Schema.max_doc_count_per_segment(-1)
       assert {:error, %Zvex.Error.Invalid.Argument{}} = Schema.validate(schema)
@@ -259,6 +272,26 @@ defmodule Zvex.Collection.SchemaTest do
     test "sets quantize" do
       params = IndexParams.from_opts(type: :hnsw, quantize: :int8)
       assert params.quantize == :int8
+    end
+
+    test "sets fts params and converts them for the NIF" do
+      params =
+        IndexParams.from_opts(
+          type: :fts,
+          tokenizer: :ngram,
+          filters: [:lowercase],
+          extra_params: %{ngram_min: 2}
+        )
+
+      assert %IndexParams{tokenizer: :ngram, filters: [:lowercase], extra_params: %{ngram_min: 2}} =
+               params
+
+      assert IndexParams.to_native(Map.from_struct(params)) == %{
+               type: :fts,
+               tokenizer: "ngram",
+               filters: ["lowercase"],
+               extra_params: ~s({"ngram_min":2})
+             }
     end
   end
 end

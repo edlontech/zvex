@@ -14,6 +14,8 @@ defmodule Zvex.Collection.Schema do
            index: [type: :hnsw, metric: :cosine, m: 16, ef_construction: 200])
       |> Zvex.Collection.Schema.add_field("category", :string,
            nullable: true, index: [type: :invert])
+      |> Zvex.Collection.Schema.add_field("body", :string,
+           index: [type: :fts, filters: [:lowercase, :stemmer]])
   """
 
   alias Zvex.Collection.Schema.IndexParams
@@ -63,7 +65,7 @@ defmodule Zvex.Collection.Schema do
   @all_types @vector_types ++ @scalar_types
 
   @vector_index_types ~w(hnsw ivf flat)a
-  @scalar_index_types ~w(invert)a
+  @scalar_index_types ~w(invert fts)a
 
   @doc "Creates a new empty schema with the given collection `name`."
   @spec new(String.t()) :: t()
@@ -211,6 +213,9 @@ defmodule Zvex.Collection.Schema do
 
   defp validate_max_doc_count(_),
     do: validation_error("max_doc_count_per_segment must be a positive integer")
+
+  defp index_compatible?(:string, :fts), do: true
+  defp index_compatible?(_data_type, :fts), do: false
 
   defp index_compatible?(data_type, index_type) when data_type in @vector_types,
     do: index_type in @vector_index_types
