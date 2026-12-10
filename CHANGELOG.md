@@ -1,5 +1,30 @@
 # Changelog
 
+## [0.5.0-rc.0](https://github.com/edlontech/zvex/compare/zvex-v0.4.8...zvex-v0.5.0-rc.0) (2026-12-09)
+
+
+### ⚠ BREAKING CHANGES
+
+* source builds (ZVEX_BUILD=1) now require Zig 0.17.0.
+* ZVEC_REPO and ZVEC_TAG are removed, and source builds work only on platforms with an upstream zvec SDK (Linux glibc/musl and macOS, x86_64 and arm64).
+
+### Features
+
+* build the NIF with zigler 0.17 and Zig 0.17 ([350fab9](https://github.com/edlontech/zvex/commit/350fab9bb320ad50e6a460fb5e0d12b436d98495))
+* **native:** pin zvec 0.7 and adapt fetch ([2b6981c](https://github.com/edlontech/zvex/commit/2b6981cd77b21d20c792557697033437bdc06c17))
+* **query:** add multi-vector search with RRF and weighted rerank ([fed11f6](https://github.com/edlontech/zvex/commit/fed11f61f5efae6df65e67bc0cca940bdbd8413b))
+* **query:** add Zvex.MultiQuery builder ([0150592](https://github.com/edlontech/zvex/commit/0150592bceb4fb82386b42d42d4ebd0264ab62af))
+* **query:** add Zvex.MultiQuery.SubQuery builder ([f5869b7](https://github.com/edlontech/zvex/commit/f5869b7720f37f48da933c38598bf1145a2f1df1))
+* upgrade to zvec 0.9.0 using the upstream prebuilt SDK ([6ed8500](https://github.com/edlontech/zvex/commit/6ed8500af4739804582a12b8f6055b9546870783))
+* use zigler_precompiled from Hex ([20778f5](https://github.com/edlontech/zvex/commit/20778f5501b2277853145c4532ff21f81015bcf8))
+
+
+### Bug Fixes
+
+* allow source builds on Intel macOS and Linux musl ([445ae41](https://github.com/edlontech/zvex/commit/445ae411de806325e066df6746112d8cd4cfc6df))
+* **check:** remove stale locks and serialize native checks ([f301ab1](https://github.com/edlontech/zvex/commit/f301ab1457ab14bf8aeae259360912f53ec121f8))
+* **native:** free the pointer slot of an empty PkArray ([d90e634](https://github.com/edlontech/zvex/commit/d90e634b5f1abbc2393340d64e3d62db5b0d1390))
+
 ## [0.4.8](https://github.com/edlontech/zvex/compare/zvex-v0.4.7...zvex-v0.4.8) (2026-05-19)
 
 
