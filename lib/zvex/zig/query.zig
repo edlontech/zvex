@@ -140,17 +140,23 @@ pub fn collection_multi_query(resource_term: beam.term, query_map: beam.term) be
 
 /// Converts a zvec result array to `{:ok, [result_map]}` and frees it.
 fn results_to_term(result_docs: [*c]?*zvec.zvec_doc_t, result_count: usize) beam.term {
-    var results_list = beam.make_empty_list(.{});
-    var ri: usize = result_count;
-    while (ri > 0) {
-        ri -= 1;
-        if (result_docs[ri]) |doc_ptr| {
-            const result_term = document.extract_query_result_to_term(doc_ptr);
-            results_list = beam.make_list_cell(result_term, results_list, .{});
-        }
-    }
+    const results_list = docs_to_list(result_docs, result_count);
     zvec.zvec_docs_free(@ptrCast(result_docs), result_count);
     return beam.make(.{ .ok, results_list }, .{});
+}
+
+/// Converts a zvec doc array to a list of result maps, skipping null
+/// entries. Frees nothing; the caller owns the array.
+fn docs_to_list(docs: [*c]?*zvec.zvec_doc_t, count: usize) beam.term {
+    var list = beam.make_empty_list(.{});
+    var i: usize = count;
+    while (i > 0) {
+        i -= 1;
+        if (docs[i]) |doc_ptr| {
+            list = beam.make_list_cell(document.extract_query_result_to_term(doc_ptr), list, .{});
+        }
+    }
+    return list;
 }
 
 fn invalid_arg(msg: []const u8) beam.term {
@@ -311,7 +317,8 @@ fn apply_output_fields(target: anytype, comptime set_output_fields: anytype, map
 
 /// Applies the optional `"params"` tuple (`{:hnsw | :ivf | :flat, map}`) of
 /// `map` to `target`. The setters take ownership of the params on success; on
-/// failure the params are freed here.
+/// failure the params are freed here. Pass `null` as `set_ivf` to reject IVF
+/// params with an invalid-argument error.
 fn apply_params(target: anytype, comptime set_hnsw: anytype, comptime set_ivf: anytype, map: beam.term) ?beam.term {
     const params_term = common.get_map_value(map, "params") orelse return null;
     if (common.atom_eql(params_term, "nil")) return null;
@@ -343,34 +350,38 @@ fn apply_params(target: anytype, comptime set_hnsw: anytype, comptime set_ivf: a
             return common.make_error_result(rc);
         }
     } else if (common.atom_eql(type_term, "ivf")) {
-        const ivf_nprobe: c_int = if (common.get_map_value(opts_map, "nprobe")) |t| (common.get_int_from_term(c_int, t) orelse 0) else 0;
-        const ivf_refiner: bool = if (common.get_map_value(opts_map, "use_refiner")) |t| common.atom_eql(t, "true") else false;
-        const ivf_scale: f32 = if (common.get_map_value(opts_map, "scale_factor")) |t| (common.get_float_from_term(t) orelse 1.0) else 1.0;
-        const ivf = zvec.zvec_query_params_ivf_create(ivf_nprobe, ivf_refiner, ivf_scale) orelse
-            return alloc_error("failed to allocate ivf params");
-        if (common.get_map_value(opts_map, "radius")) |r_term| {
-            if (common.get_float_from_term(r_term)) |r| {
+        if (@TypeOf(set_ivf) == @TypeOf(null)) {
+            return invalid_arg("ivf params are not supported for this query");
+        } else {
+            const ivf_nprobe: c_int = if (common.get_map_value(opts_map, "nprobe")) |t| (common.get_int_from_term(c_int, t) orelse 0) else 0;
+            const ivf_refiner: bool = if (common.get_map_value(opts_map, "use_refiner")) |t| common.atom_eql(t, "true") else false;
+            const ivf_scale: f32 = if (common.get_map_value(opts_map, "scale_factor")) |t| (common.get_float_from_term(t) orelse 1.0) else 1.0;
+            const ivf = zvec.zvec_query_params_ivf_create(ivf_nprobe, ivf_refiner, ivf_scale) orelse
+                return alloc_error("failed to allocate ivf params");
+            if (common.get_map_value(opts_map, "radius")) |r_term| {
+                if (common.get_float_from_term(r_term)) |r| {
+                    zvec.zvec_clear_error();
+                    const rc = zvec.zvec_query_params_ivf_set_radius(ivf, r);
+                    if (rc != zvec.ZVEC_OK) {
+                        zvec.zvec_query_params_ivf_destroy(ivf);
+                        return common.make_error_result(rc);
+                    }
+                }
+            }
+            if (common.get_map_value(opts_map, "is_linear")) |il_term| {
                 zvec.zvec_clear_error();
-                const rc = zvec.zvec_query_params_ivf_set_radius(ivf, r);
+                const rc = zvec.zvec_query_params_ivf_set_is_linear(ivf, common.atom_eql(il_term, "true"));
                 if (rc != zvec.ZVEC_OK) {
                     zvec.zvec_query_params_ivf_destroy(ivf);
                     return common.make_error_result(rc);
                 }
             }
-        }
-        if (common.get_map_value(opts_map, "is_linear")) |il_term| {
             zvec.zvec_clear_error();
-            const rc = zvec.zvec_query_params_ivf_set_is_linear(ivf, common.atom_eql(il_term, "true"));
+            const rc = set_ivf(target, ivf);
             if (rc != zvec.ZVEC_OK) {
                 zvec.zvec_query_params_ivf_destroy(ivf);
                 return common.make_error_result(rc);
             }
-        }
-        zvec.zvec_clear_error();
-        const rc = set_ivf(target, ivf);
-        if (rc != zvec.ZVEC_OK) {
-            zvec.zvec_query_params_ivf_destroy(ivf);
-            return common.make_error_result(rc);
         }
     }
     return null;
