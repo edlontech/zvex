@@ -23,7 +23,7 @@ Add `zvex` to your dependencies in `mix.exs`:
 ```elixir
 def deps do
   [
-    {:zvex, "~> 0.4.8"}
+    {:zvex, "~> 0.5.0-rc.0"}
   ]
 end
 ```
