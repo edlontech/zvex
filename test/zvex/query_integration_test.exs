@@ -235,6 +235,49 @@ defmodule Zvex.QueryIntegrationTest do
     end
   end
 
+  describe "malformed native map" do
+    setup [:create_collection]
+
+    defp native_query(coll, overrides) do
+      map =
+        Map.merge(
+          %{
+            field: "embedding",
+            vector: Vector.from_list([1.0, 0.0, 0.0, 0.0], :fp32).data,
+            top_k: 2,
+            filter: nil,
+            output_fields: [],
+            include_vector: false,
+            include_doc_id: false,
+            params: nil
+          },
+          overrides
+        )
+
+      Zvex.Native.collection_query(coll.ref, map)
+    end
+
+    test "invalid params return invalid_argument", %{collection: coll} do
+      seed_and_flush(coll)
+      assert {:ok, [_ | _]} = native_query(coll, %{})
+
+      for params <- [:bad, {:hnsw}, {:nope, %{}}] do
+        assert {:error, {:invalid_argument, _}} = native_query(coll, %{params: params})
+      end
+    end
+
+    test "non-boolean include flags return invalid_argument", %{collection: coll} do
+      assert {:error, {:invalid_argument, _}} = native_query(coll, %{include_vector: "yes"})
+      assert {:error, {:invalid_argument, _}} = native_query(coll, %{include_doc_id: 1})
+    end
+
+    test "invalid output_fields return invalid_argument", %{collection: coll} do
+      for fields <- [[:category], ["category" | :bad], :bad] do
+        assert {:error, {:invalid_argument, _}} = native_query(coll, %{output_fields: fields})
+      end
+    end
+  end
+
   describe "bang variant" do
     setup [:create_collection]
 

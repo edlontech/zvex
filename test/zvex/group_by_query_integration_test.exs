@@ -197,6 +197,18 @@ defmodule Zvex.GroupByQueryIntegrationTest do
       assert {:error, %Zvex.Error.Invalid.Argument{}} = GroupByQuery.execute(q, coll)
     end
 
+    test "non-binary output fields return error", %{collection: coll} do
+      q = query() |> GroupByQuery.output_fields(["group_id", :tag])
+      assert {:error, %Zvex.Error.Invalid.Argument{}} = GroupByQuery.execute(q, coll)
+    end
+
+    test "non-boolean include_vector returns error", %{collection: coll} do
+      map = %{GroupByQuery.to_native_map(query()) | include_vector: "yes"}
+
+      assert {:error, {:invalid_argument, _}} =
+               Zvex.Native.collection_group_by_query(coll.ref, map)
+    end
+
     test "returns error when collection is closed", %{collection: coll} do
       :ok = Collection.close(coll)
 

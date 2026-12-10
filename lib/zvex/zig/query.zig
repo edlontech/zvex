@@ -69,11 +69,11 @@ pub fn collection_query(resource_term: beam.term, query_map: beam.term) beam.ter
         return err;
     }
 
-    if (common.get_map_value(query_map, "include_vector")) |iv_term| {
-        _ = zvec.zvec_vector_query_set_include_vector(query, common.atom_eql(iv_term, "true"));
-    }
-    if (common.get_map_value(query_map, "include_doc_id")) |id_term| {
-        _ = zvec.zvec_vector_query_set_include_doc_id(query, common.atom_eql(id_term, "true"));
+    if (apply_bool(query, zvec.zvec_vector_query_set_include_vector, query_map, "include_vector") orelse
+        apply_bool(query, zvec.zvec_vector_query_set_include_doc_id, query_map, "include_doc_id")) |err|
+    {
+        zvec.zvec_vector_query_destroy(query);
+        return err;
     }
 
     if (apply_params(query, zvec.zvec_vector_query_set_hnsw_params, zvec.zvec_vector_query_set_ivf_params, query_map)) |err| {
@@ -124,9 +124,7 @@ pub fn collection_multi_query(resource_term: beam.term, query_map: beam.term) be
     }
     if (apply_filter(mq, zvec.zvec_multi_query_set_filter, query_map)) |err| return err;
     if (apply_output_fields(mq, zvec.zvec_multi_query_set_output_fields, query_map)) |err| return err;
-    if (common.get_map_value(query_map, "include_vector")) |iv_term| {
-        _ = zvec.zvec_multi_query_set_include_vector(mq, common.atom_eql(iv_term, "true"));
-    }
+    if (apply_bool(mq, zvec.zvec_multi_query_set_include_vector, query_map, "include_vector")) |err| return err;
     if (apply_rerank(mq, query_map)) |err| return err;
 
     zvec.zvec_clear_error();
@@ -171,9 +169,7 @@ pub fn collection_group_by_query(resource_term: beam.term, query_map: beam.term)
 
     if (apply_filter(q, zvec.zvec_group_by_vector_query_set_filter, query_map)) |err| return err;
     if (apply_output_fields(q, zvec.zvec_group_by_vector_query_set_output_fields, query_map)) |err| return err;
-    if (common.get_map_value(query_map, "include_vector")) |iv_term| {
-        _ = zvec.zvec_group_by_vector_query_set_include_vector(q, common.atom_eql(iv_term, "true"));
-    }
+    if (apply_bool(q, zvec.zvec_group_by_vector_query_set_include_vector, query_map, "include_vector")) |err| return err;
     if (apply_params(q, zvec.zvec_group_by_vector_query_set_hnsw_params, null, query_map)) |err| return err;
 
     zvec.zvec_clear_error();
@@ -372,7 +368,7 @@ fn apply_filter(target: anytype, comptime set_filter: anytype, map: beam.term) ?
 fn apply_output_fields(target: anytype, comptime set_output_fields: anytype, map: beam.term) ?beam.term {
     const fields_list_term = common.get_map_value(map, "output_fields") orelse return null;
     var fields_arr = document.build_pk_array(fields_list_term) orelse
-        return alloc_error("failed to build output fields array");
+        return invalid_arg("output_fields must be a list of strings");
     defer fields_arr.deinit();
     if (fields_arr.count == 0) return null;
 
@@ -392,7 +388,7 @@ fn apply_params(target: anytype, comptime set_hnsw: anytype, comptime set_ivf: a
 
     var arity: c_int = undefined;
     var tuple_ptr: [*c]const e.ErlNifTerm = undefined;
-    if (e.enif_get_tuple(beam.context.env, params_term.v, &arity, &tuple_ptr) != 1 or arity != 2) return null;
+    if (e.enif_get_tuple(beam.context.env, params_term.v, &arity, &tuple_ptr) != 1 or arity != 2) return invalid_arg("invalid params");
     const type_term = beam.term{ .v = tuple_ptr[0] };
     const opts_map = beam.term{ .v = tuple_ptr[1] };
 
@@ -450,6 +446,17 @@ fn apply_params(target: anytype, comptime set_hnsw: anytype, comptime set_ivf: a
                 return common.make_error_result(rc);
             }
         }
+    } else {
+        return invalid_arg("invalid params");
     }
     return null;
+}
+
+/// Applies the optional boolean `key` of `map` to `target` via `setter`.
+/// Absent keeps zvec's default; anything but `true`/`false` is rejected.
+fn apply_bool(target: anytype, comptime setter: anytype, map: beam.term, comptime key: []const u8) ?beam.term {
+    const term = common.get_map_value(map, key) orelse return null;
+    const value = if (common.atom_eql(term, "true")) true else if (common.atom_eql(term, "false")) false else return invalid_arg(key ++ " must be a boolean");
+    zvec.zvec_clear_error();
+    return check(setter(target, value));
 }

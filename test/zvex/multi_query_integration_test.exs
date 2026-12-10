@@ -186,6 +186,11 @@ defmodule Zvex.MultiQueryIntegrationTest do
       assert {:error, %Zvex.Error.Invalid.Argument{}} = MultiQuery.execute(mq, coll)
     end
 
+    test "non-boolean include_vector returns error", %{collection: coll} do
+      map = %{MultiQuery.to_native_map(two_dense()) | include_vector: "yes"}
+      assert {:error, {:invalid_argument, _}} = Zvex.Native.collection_multi_query(coll.ref, map)
+    end
+
     test "returns error when collection is closed", %{collection: coll} do
       :ok = Collection.close(coll)
 

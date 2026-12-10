@@ -37,6 +37,7 @@ pub fn build_pk_array(pks_list: beam.term) ?PkArray {
             total_size += bin.size + 1;
             count += 1;
         }
+        if (e.enif_is_empty_list(beam.context.env, list) == 0) return null;
     }
     if (count == 0) {
         const ptrs = std.heap.c_allocator.alloc([*:0]const u8, 1) catch return null;
