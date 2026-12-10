@@ -28,6 +28,7 @@ defmodule Zvex.Config do
             optimize_threads: Zoi.integer() |> Zoi.positive() |> Zoi.nullish(),
             invert_to_forward_scan_ratio: Zoi.float() |> Zoi.positive() |> Zoi.nullish(),
             brute_force_by_keys_ratio: Zoi.float() |> Zoi.positive() |> Zoi.nullish(),
+            fts_brute_force_by_keys_ratio: Zoi.float() |> Zoi.positive() |> Zoi.nullish(),
             log: @log_schema |> Zoi.nullish()
           })
 
@@ -62,6 +63,14 @@ defmodule Zvex.Config do
   @spec brute_force_by_keys_ratio(t(), float()) :: t()
   def brute_force_by_keys_ratio(%__MODULE__{} = config, ratio),
     do: %{config | brute_force_by_keys_ratio: ratio}
+
+  @doc """
+  Sets the key-count ratio threshold for falling back to brute-force scoring in
+  full-text search. zvec accepts values up to `1.0`.
+  """
+  @spec fts_brute_force_by_keys_ratio(t(), float()) :: t()
+  def fts_brute_force_by_keys_ratio(%__MODULE__{} = config, ratio),
+    do: %{config | fts_brute_force_by_keys_ratio: ratio}
 
   @doc """
   Configures console logging for the zvec engine.

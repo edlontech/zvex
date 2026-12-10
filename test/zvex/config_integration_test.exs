@@ -33,6 +33,11 @@ defmodule Zvex.ConfigIntegrationTest do
       assert :ok = Zvex.initialize(config)
     end
 
+    test "initializes with fts_brute_force_by_keys_ratio" do
+      config = Config.new() |> Config.fts_brute_force_by_keys_ratio(0.1)
+      assert :ok = Zvex.initialize(config)
+    end
+
     test "initializes with all config options" do
       config =
         Config.new()

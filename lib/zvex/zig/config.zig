@@ -73,6 +73,16 @@ pub fn initialize_with_config(config_map: beam.term) beam.term {
         }
     }
 
+    if (common.get_map_value(config_map, "fts_brute_force_by_keys_ratio")) |ratio| {
+        if (common.get_float_from_term(ratio)) |val| {
+            const rc = zvec.zvec_config_data_set_fts_brute_force_by_keys_ratio(config_data, val);
+            if (rc != zvec.ZVEC_OK) {
+                zvec.zvec_config_data_destroy(config_data);
+                return common.make_error_result(rc);
+            }
+        }
+    }
+
     if (common.get_map_value(config_map, "log")) |log_map| {
         const log_config = create_log_config(log_map);
         if (log_config == null) {
