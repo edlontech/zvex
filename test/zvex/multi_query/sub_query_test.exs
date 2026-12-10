@@ -4,6 +4,21 @@ defmodule Zvex.MultiQuery.SubQueryTest do
   alias Zvex.MultiQuery.SubQuery
   alias Zvex.Vector
 
+  describe "match/2, query_string/2, fts/2" do
+    test "build text sub-queries without a vector" do
+      assert %SubQuery{field: "content", vector: nil, fts: {:match, "a b"}} =
+               SubQuery.match("content", "a b")
+
+      assert %SubQuery{vector: nil, fts: {:query_string, "+a"}} =
+               SubQuery.query_string("content", "+a")
+    end
+
+    test "fts/2 sets the params slot" do
+      sub = SubQuery.match("content", "a") |> SubQuery.fts(default_operator: :and)
+      assert sub.params == {:fts, [default_operator: :and]}
+    end
+  end
+
   describe "new/2" do
     test "list becomes fp32 dense vector" do
       sub = SubQuery.new("f", [1.0, 2.0])
@@ -74,6 +89,10 @@ defmodule Zvex.MultiQuery.SubQueryTest do
   end
 
   describe "inspect" do
+    test "inspect of a text sub-query shows the fts text" do
+      assert inspect(SubQuery.match("content", "hello")) =~ ~s(fts: {:match, "hello"})
+    end
+
     test "inspect shows field and vector size" do
       dense = inspect(SubQuery.new("emb", [1.0, 2.0, 3.0, 4.0]))
       assert dense =~ ~s(field: "emb")

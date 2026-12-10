@@ -2,8 +2,10 @@ defmodule Zvex.MultiQuery.SubQuery do
   @moduledoc """
   One similarity search inside a `Zvex.MultiQuery`.
 
-  A sub-query targets one vector field with a dense or sparse query vector
-  and contributes up to `num_candidates` hits to the reranker.
+  A sub-query targets one vector field with a dense or sparse query vector,
+  or one `:fts` field with text (`match/2`, `query_string/2`), and
+  contributes up to `num_candidates` hits to the reranker. Mixing vector and
+  text sub-queries gives hybrid search.
 
   ## Example
 
@@ -14,12 +16,16 @@ defmodule Zvex.MultiQuery.SubQuery do
       |> SubQuery.hnsw(ef: 100)
 
       SubQuery.new("sparse", Zvex.Vector.from_sparse([3, 17], [0.8, 0.4], :sparse_fp32))
+
+      SubQuery.match("content", "machine learning")
+      |> SubQuery.fts(default_operator: :and)
+      |> SubQuery.num_candidates(50)
   """
 
   alias Zvex.Vector
 
-  @enforce_keys [:field, :vector]
-  defstruct [:field, :vector, num_candidates: 10, params: nil]
+  @enforce_keys [:field]
+  defstruct [:field, vector: nil, fts: nil, num_candidates: 10, params: nil]
 
   @typedoc """
   The query vector in the form the NIF consumes: dense data as-is, or sparse
@@ -30,9 +36,15 @@ defmodule Zvex.MultiQuery.SubQuery do
   @typedoc "A sub-query built with the fluent API."
   @type t :: %__MODULE__{
           field: String.t(),
-          vector: vector(),
+          vector: vector() | nil,
+          fts: Zvex.Query.fts(),
           num_candidates: pos_integer(),
-          params: nil | {:hnsw, keyword()} | {:ivf, keyword()} | {:flat, keyword()}
+          params:
+            nil
+            | {:hnsw, keyword()}
+            | {:ivf, keyword()}
+            | {:flat, keyword()}
+            | {:fts, keyword()}
         }
 
   @doc """
@@ -48,6 +60,31 @@ defmodule Zvex.MultiQuery.SubQuery do
   def new(field, vector) when is_binary(field) do
     %__MODULE__{field: field, vector: to_query_vector(vector)}
   end
+
+  @doc "Creates a text sub-query matching natural-language `text` against an `:fts` field."
+  @spec match(String.t(), String.t()) :: t()
+  def match(field, text) when is_binary(field) and is_binary(text) do
+    %__MODULE__{field: field, fts: {:match, text}}
+  end
+
+  @doc """
+  Creates a text sub-query with a query expression (`+required`, `-excluded`,
+  `"phrase"`, `AND`/`OR`/`NOT`) against an `:fts` field.
+  """
+  @spec query_string(String.t(), String.t()) :: t()
+  def query_string(field, expr) when is_binary(field) and is_binary(expr) do
+    %__MODULE__{field: field, fts: {:query_string, expr}}
+  end
+
+  @doc """
+  Sets full-text search params for a text sub-query.
+
+  ## Options
+
+  - `:default_operator` - how adjacent bare terms combine: `:or` (zvec default) or `:and`.
+  """
+  @spec fts(t(), keyword()) :: t()
+  def fts(%__MODULE__{} = sub, opts \\ []), do: %{sub | params: {:fts, opts}}
 
   @doc "Sets how many hits this sub-query contributes to reranking (default `10`)."
   @spec num_candidates(t(), pos_integer()) :: t()
@@ -114,7 +151,7 @@ defimpl Inspect, for: Zvex.MultiQuery.SubQuery do
     body =
       [
         concat(["field: ", to_doc(sub.field, opts)]),
-        concat(["vector: ", vector_doc(sub.vector)]),
+        target_doc(sub, opts),
         concat(["num_candidates: ", to_doc(sub.num_candidates, opts)]),
         if(sub.params, do: concat(["params: ", to_doc(sub.params, opts)]))
       ]
@@ -124,6 +161,11 @@ defimpl Inspect, for: Zvex.MultiQuery.SubQuery do
 
     concat(["#Zvex.MultiQuery.SubQuery<", body, ">"])
   end
+
+  defp target_doc(%{fts: nil, vector: vector}, _opts),
+    do: concat(["vector: ", vector_doc(vector)])
+
+  defp target_doc(%{fts: fts}, opts), do: concat(["fts: ", to_doc(fts, opts)])
 
   defp vector_doc({:dense, bin}), do: "<#{byte_size(bin)} bytes>"
   defp vector_doc({:sparse, idx, _}), do: "<sparse, #{div(byte_size(idx), 4)} entries>"

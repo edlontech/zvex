@@ -1,6 +1,6 @@
 defmodule Zvex.MultiQuery do
   @moduledoc """
-  Fluent builder for multi-vector search with reranking.
+  Fluent builder for multi-vector and hybrid (vector + full-text) search with reranking.
 
   A multi-query runs two or more `Zvex.MultiQuery.SubQuery` searches, each
   against its own vector field with a dense or sparse query vector, and fuses
@@ -29,6 +29,9 @@ defmodule Zvex.MultiQuery do
   ## Behavior
 
   - At least two sub-queries are required; zvec rejects fewer.
+  - Sub-queries may search vectors or `:fts` text (see
+    `Zvex.MultiQuery.SubQuery.match/2`). zvec normalizes BM25 text scores
+    to `[0, 1)` before weighted rerank.
   - Rerank defaults to RRF with `rank_constant: 60`. `rrf/2` sets the
     constant, `weighted/2` sets one weight per sub-query, in `add/2` order.
   - Scores are fused scores: higher is better, and results come back
@@ -161,12 +164,14 @@ defmodule Zvex.MultiQuery do
   end
 
   defp sub_query_to_native(%SubQuery{} = sub) do
-    %{
+    native = %{
       field: sub.field,
       vector: sub.vector,
       num_candidates: sub.num_candidates,
       params: convert_params(sub.params)
     }
+
+    if sub.fts, do: Map.put(native, :fts, sub.fts), else: native
   end
 
   defp convert_params(nil), do: nil

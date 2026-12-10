@@ -247,7 +247,11 @@ fn add_sub_query(mq: *zvec.zvec_multi_query_t, sub_map: beam.term) ?beam.term {
     zvec.zvec_clear_error();
     if (check(zvec.zvec_sub_query_set_field_name(sub, field_cstr))) |err| return err;
 
-    if (set_sub_vector(sub, sub_map)) |err| return err;
+    if (has_fts(sub_map)) {
+        if (apply_fts(sub, zvec.zvec_sub_query_set_fts, sub_map)) |err| return err;
+    } else {
+        if (set_sub_vector(sub, sub_map)) |err| return err;
+    }
 
     if (common.get_map_value(sub_map, "num_candidates")) |n_term| {
         if (common.get_int_from_term(c_int, n_term)) |n| {
@@ -256,7 +260,7 @@ fn add_sub_query(mq: *zvec.zvec_multi_query_t, sub_map: beam.term) ?beam.term {
         }
     }
 
-    if (apply_params(sub, zvec.zvec_sub_query_set_hnsw_params, zvec.zvec_sub_query_set_ivf_params, null, sub_map)) |err| return err;
+    if (apply_params(sub, zvec.zvec_sub_query_set_hnsw_params, zvec.zvec_sub_query_set_ivf_params, zvec.zvec_sub_query_set_fts_params, sub_map)) |err| return err;
 
     zvec.zvec_clear_error();
     return check(zvec.zvec_multi_query_add_sub_query(mq, sub));

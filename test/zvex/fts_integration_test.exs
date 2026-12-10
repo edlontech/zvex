@@ -7,6 +7,8 @@ defmodule Zvex.FtsIntegrationTest do
   alias Zvex.Collection.Schema
   alias Zvex.Collection.Schema.IndexParams
   alias Zvex.Document
+  alias Zvex.MultiQuery
+  alias Zvex.MultiQuery.SubQuery
   alias Zvex.Query
   alias Zvex.Vector
 
@@ -240,6 +242,58 @@ defmodule Zvex.FtsIntegrationTest do
 
       assert {:error, %Zvex.Error.Invalid.Argument{}} =
                text_query() |> Query.match(text) |> Query.execute(coll)
+    end
+  end
+
+  describe "hybrid" do
+    setup %{test_dir: test_dir}, do: %{coll: seeded_collection(test_dir)}
+
+    # The vector sub-query returns only "ml" and "dl" (num_candidates 2), so
+    # "cook" can only come from the text sub-query.
+    defp hybrid(text_sub) do
+      MultiQuery.new()
+      |> MultiQuery.add(
+        SubQuery.new("embedding", [1.0, 0.0, 0.0, 0.0])
+        |> SubQuery.num_candidates(2)
+      )
+      |> MultiQuery.add(text_sub)
+    end
+
+    test "hybrid rrf returns text-only hits", %{coll: coll} do
+      hits =
+        pks(
+          hybrid(SubQuery.match("content", "pasta"))
+          |> MultiQuery.rrf()
+          |> MultiQuery.execute(coll)
+        )
+
+      assert "cook" in hits
+      assert "ml" in hits
+    end
+
+    test "hybrid weighted rerank", %{coll: coll} do
+      assert {:ok, results} =
+               hybrid(SubQuery.match("content", "pasta"))
+               |> MultiQuery.weighted([0.5, 0.5])
+               |> MultiQuery.execute(coll)
+
+      assert "cook" in Enum.map(results, & &1.pk)
+      assert Enum.all?(results, &(&1.score >= 0 and &1.score <= 1))
+    end
+
+    test "text sub-query with fts params", %{coll: coll} do
+      text =
+        SubQuery.query_string("content", "machine learning")
+        |> SubQuery.fts(default_operator: :and)
+        |> SubQuery.num_candidates(10)
+
+      hits = pks(hybrid(text) |> MultiQuery.execute(coll))
+      assert Enum.sort(hits) == ["dl", "ml"]
+    end
+
+    test "text sub-query with no hits", %{coll: coll} do
+      hits = pks(hybrid(SubQuery.match("content", "zebra")) |> MultiQuery.execute(coll))
+      assert Enum.sort(hits) == ["dl", "ml"]
     end
   end
 

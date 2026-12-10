@@ -11,7 +11,8 @@ Elixir bindings for [zvec](https://github.com/alibaba/zvec), an in-process vecto
 - **Schema-based collections** with typed fields and index configuration
 - **Document CRUD** -- insert, update, upsert, delete, and fetch operations
 - **Filtered search** with scalar field predicates
-- **Hybrid multi-vector search** with RRF or weighted rerank
+- **Full-text search** (BM25) on string fields, with match and boolean query syntax
+- **Hybrid search** fusing vector and full-text sub-queries with RRF or weighted rerank
 - **Grouped vector search** (top N results per field value)
 - **Telemetry integration** for observability
 - **Structured errors** via Splode

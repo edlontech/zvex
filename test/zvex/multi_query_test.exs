@@ -91,5 +91,22 @@ defmodule Zvex.MultiQueryTest do
                rerank: {:weighted, [0.7, 0.3]}
              }
     end
+
+    test "text sub-queries carry their fts text" do
+      mq =
+        MultiQuery.new()
+        |> MultiQuery.add(sub("dense"))
+        |> MultiQuery.add(SubQuery.match("content", "hi") |> SubQuery.fts(default_operator: :and))
+
+      assert [dense, text] = MultiQuery.to_native_map(mq).sub_queries
+      refute Map.has_key?(dense, :fts)
+
+      assert %{
+               field: "content",
+               vector: nil,
+               fts: {:match, "hi"},
+               params: {:fts, %{default_operator: :and}}
+             } = text
+    end
   end
 end
