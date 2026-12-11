@@ -16,12 +16,18 @@ defmodule Zvex.Collection.Schema.IndexParams do
   | `:ef_construction` | HNSW | Build-time search width (higher = better index, slower build). |
   | `:n_list` | IVF | Number of inverted-file partitions. |
   | `:n_iters` | IVF | K-means training iterations. |
-  | `:use_soar` | HNSW | Enable SOAR graph optimization. |
+  | `:use_soar` | IVF | Enable SOAR (spilling with orthogonality-amplified residuals). |
   | `:enable_range_opt` | invert | Enable range query optimization. |
   | `:enable_wildcard` | invert | Enable wildcard/prefix matching. |
   | `:tokenizer` | fts | Tokenizer: `:standard` (zvec default), `:ngram`, `:whitespace`, or `:jieba`. |
   | `:filters` | fts | Token filters applied in order: `:lowercase`, `:ascii_folding`, `:stemmer`, `:code`. |
   | `:extra_params` | fts | Map of tokenizer and filter settings, sent to zvec as JSON (for example `%{stemmer_lang: "english"}`). |
+
+  Omitted vector options (`:m`, `:ef_construction`, `:n_list`, `:n_iters`,
+  `:use_soar`) take zvec's defaults, which `Zvex.Collection.schema/1` reads
+  back. `:enable_range_opt` and `:enable_wildcard` default to `false`. An
+  option of the wrong type (for example `m: "32"`), or an unknown `:metric` or
+  `:quantize`, returns `Zvex.Error.Invalid.Argument`.
 
   An `:fts` index is only valid on `:string` fields. Omitting `:filters` keeps
   zvec's default `[:lowercase]`, while `filters: []` applies no filters at all.

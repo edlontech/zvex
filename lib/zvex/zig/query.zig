@@ -234,10 +234,7 @@ fn docs_to_list(docs: [*c]?*zvec.zvec_doc_t, count: usize, schema: *const zvec.z
 }
 
 const invalid_arg = common.invalid_arg;
-
-fn check(rc: zvec.zvec_error_code_t) ?beam.term {
-    return if (rc != zvec.ZVEC_OK) common.make_error_result(rc) else null;
-}
+const check = common.check;
 
 /// Builds one sub-query from its native map and copies it into `mq`. The
 /// local sub-query is always destroyed: `zvec_multi_query_add_sub_query` copies it.

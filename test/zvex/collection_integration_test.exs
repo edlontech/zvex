@@ -36,6 +36,17 @@ defmodule Zvex.CollectionIntegrationTest do
     Path.join(test_dir, name)
   end
 
+  defp vector_schema(index_opts) do
+    Schema.new("vector_collection")
+    |> Schema.add_field("id", :string, primary_key: true)
+    |> Schema.add_field("embedding", :vector_fp32, dimension: 4, index: index_opts)
+  end
+
+  defp field_index(coll, name) do
+    {:ok, schema} = Collection.schema(coll)
+    Enum.find(schema.fields, &(&1.name == name)).index
+  end
+
   describe "create/3" do
     test "returns a collection struct", %{test_dir: test_dir} do
       path = collection_path(test_dir)
@@ -292,6 +303,72 @@ defmodule Zvex.CollectionIntegrationTest do
 
       assert {:error, _} = Collection.schema(coll)
     end
+
+    test "hnsw without options uses zvec defaults", %{test_dir: test_dir} do
+      path = collection_path(test_dir)
+      {:ok, coll} = Collection.create(path, vector_schema(type: :hnsw, metric: :l2))
+
+      assert %IndexParams{type: :hnsw, m: 50, ef_construction: 500} =
+               field_index(coll, "embedding")
+    end
+
+    test "ivf without options uses zvec defaults", %{test_dir: test_dir} do
+      path = collection_path(test_dir)
+      {:ok, coll} = Collection.create(path, vector_schema(type: :ivf, metric: :l2))
+
+      assert %IndexParams{type: :ivf, n_list: 1024, n_iters: 10, use_soar: false} =
+               field_index(coll, "embedding")
+    end
+
+    test "explicit hnsw options override zvec defaults", %{test_dir: test_dir} do
+      path = collection_path(test_dir)
+      schema = vector_schema(type: :hnsw, metric: :l2, m: 16, ef_construction: 200)
+      {:ok, coll} = Collection.create(path, schema)
+
+      assert %IndexParams{m: 16, ef_construction: 200} = field_index(coll, "embedding")
+    end
+
+    test "wrong-type index option is rejected", %{test_dir: test_dir} do
+      assert {:error, %Zvex.Error.Invalid.Argument{message: msg}} =
+               Collection.create(
+                 collection_path(test_dir, "hnsw"),
+                 vector_schema(type: :hnsw, metric: :l2, m: "32")
+               )
+
+      assert msg =~ "m"
+
+      assert {:error, %Zvex.Error.Invalid.Argument{message: msg}} =
+               Collection.create(
+                 collection_path(test_dir, "ivf"),
+                 vector_schema(type: :ivf, metric: :l2, use_soar: "yes")
+               )
+
+      assert msg =~ "use_soar"
+
+      invert_schema =
+        Schema.new("invert_collection")
+        |> Schema.add_field("id", :string, primary_key: true)
+        |> Schema.add_field("tag", :string, index: [type: :invert, enable_wildcard: 1])
+
+      assert {:error, %Zvex.Error.Invalid.Argument{message: msg}} =
+               Collection.create(collection_path(test_dir, "invert"), invert_schema)
+
+      assert msg =~ "enable_wildcard"
+    end
+
+    test "unknown metric is rejected", %{test_dir: test_dir} do
+      assert {:error, %Zvex.Error.Invalid.Argument{}} =
+               Collection.create(
+                 collection_path(test_dir, "metric"),
+                 vector_schema(type: :hnsw, metric: :manhattan)
+               )
+
+      assert {:error, %Zvex.Error.Invalid.Argument{}} =
+               Collection.create(
+                 collection_path(test_dir, "quantize"),
+                 vector_schema(type: :hnsw, metric: :l2, quantize: :int2)
+               )
+    end
   end
 
   describe "create_index/3" do
@@ -326,6 +403,17 @@ defmodule Zvex.CollectionIntegrationTest do
 
       assert {:error, _} =
                Collection.create_index(coll, "embedding", type: :hnsw, metric: :cosine)
+    end
+
+    test "create_index uses zvec defaults and rejects bad types", %{test_dir: test_dir} do
+      path = collection_path(test_dir)
+      {:ok, coll} = Collection.create(path, minimal_schema())
+
+      assert :ok = Collection.create_index(coll, "embedding", type: :hnsw, metric: :l2)
+      assert %IndexParams{m: 50} = field_index(coll, "embedding")
+
+      assert {:error, %Zvex.Error.Invalid.Argument{}} =
+               Collection.create_index(coll, "embedding", type: :hnsw, m: "x")
     end
   end
 

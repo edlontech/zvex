@@ -49,6 +49,42 @@ pub fn invalid_arg(msg: []const u8) beam.term {
     return beam.make(.{ .@"error", .{ beam.make(.invalid_argument, .{}), msg } }, .{});
 }
 
+/// Turns a zvec return code into an error term, or null on `ZVEC_OK`.
+pub fn check(rc: zvec.zvec_error_code_t) ?beam.term {
+    return if (rc != zvec.ZVEC_OK) make_error_result(rc) else null;
+}
+
+pub fn OptResult(comptime T: type) type {
+    return union(enum) { ok: T, err: beam.term };
+}
+
+/// Reads the optional `key` of `map` as `T` (`c_int`, `u32`, `f32` or `bool`).
+/// An absent key yields `current`; a value of the wrong type yields an
+/// invalid-argument error naming the key. `f32` accepts integers and floats;
+/// `bool` accepts only the atoms `true` and `false`.
+pub fn opt(comptime T: type, map: beam.term, comptime key: []const u8, current: T) OptResult(T) {
+    const term = get_map_value(map, key) orelse return .{ .ok = current };
+    switch (T) {
+        c_int => return if (get_int_from_term(c_int, term)) |v| .{ .ok = v } else .{ .err = invalid_arg(key ++ " must be an integer") },
+        u32 => return if (get_int_from_term(u32, term)) |v| .{ .ok = v } else .{ .err = invalid_arg(key ++ " must be a non-negative integer") },
+        f32 => {
+            if (get_int_from_term(i64, term)) |v| return .{ .ok = @floatFromInt(v) };
+            var d: f64 = undefined;
+            if (e.enif_get_double(beam.context.env, term.v, &d) == 1) {
+                const f: f32 = @floatCast(d);
+                if (std.math.isFinite(f)) return .{ .ok = f };
+            }
+            return .{ .err = invalid_arg(key ++ " must be a number") };
+        },
+        bool => {
+            if (atom_eql(term, "true")) return .{ .ok = true };
+            if (atom_eql(term, "false")) return .{ .ok = false };
+            return .{ .err = invalid_arg(key ++ " must be a boolean") };
+        },
+        else => @compileError("opt does not support " ++ @typeName(T)),
+    }
+}
+
 pub fn alloc_error(msg: []const u8) beam.term {
     return beam.make(.{ .@"error", .{ beam.make(.resource_exhausted, .{}), msg } }, .{});
 }

@@ -40,53 +40,92 @@ pub fn build_index_params(index_map: beam.term, out: *?*zvec.zvec_index_params_t
     const params = zvec.zvec_index_params_create(idx_type) orelse
         return beam.make(.{ .@"error", .{ beam.make(.resource_exhausted, .{}), "failed to allocate index params" } }, .{});
 
-    if (common.get_map_value(index_map, "metric")) |mt| {
-        if (types.atom_to_metric_type(mt)) |metric| {
-            _ = zvec.zvec_index_params_set_metric_type(params, metric);
-        }
-    }
-
-    if (common.get_map_value(index_map, "quantize")) |qt| {
-        if (types.atom_to_quantize_type(qt)) |quantize| {
-            _ = zvec.zvec_index_params_set_quantize_type(params, quantize);
-        }
-    }
-
-    if (idx_type == zvec.ZVEC_INDEX_TYPE_HNSW) {
-        const m_term = common.get_map_value(index_map, "m");
-        const ef_term = common.get_map_value(index_map, "ef_construction");
-        const m: c_int = if (m_term) |t| (common.get_int_from_term(c_int, t) orelse 16) else 16;
-        const ef: c_int = if (ef_term) |t| (common.get_int_from_term(c_int, t) orelse 200) else 200;
-        _ = zvec.zvec_index_params_set_hnsw_params(params, m, ef);
-    }
-
-    if (idx_type == zvec.ZVEC_INDEX_TYPE_IVF) {
-        const nl_term = common.get_map_value(index_map, "n_list");
-        const ni_term = common.get_map_value(index_map, "n_iters");
-        const soar_term = common.get_map_value(index_map, "use_soar");
-        const n_list: c_int = if (nl_term) |t| (common.get_int_from_term(c_int, t) orelse 128) else 128;
-        const n_iters: c_int = if (ni_term) |t| (common.get_int_from_term(c_int, t) orelse 10) else 10;
-        const use_soar: bool = if (soar_term) |t| (beam.get(bool, t, .{}) catch false) else false;
-        _ = zvec.zvec_index_params_set_ivf_params(params, n_list, n_iters, use_soar);
-    }
-
-    if (idx_type == zvec.ZVEC_INDEX_TYPE_INVERT) {
-        const ro_term = common.get_map_value(index_map, "enable_range_opt");
-        const wc_term = common.get_map_value(index_map, "enable_wildcard");
-        const range_opt: bool = if (ro_term) |t| (beam.get(bool, t, .{}) catch false) else false;
-        const wildcard: bool = if (wc_term) |t| (beam.get(bool, t, .{}) catch false) else false;
-        _ = zvec.zvec_index_params_set_invert_params(params, range_opt, wildcard);
-    }
-
-    if (idx_type == zvec.ZVEC_INDEX_TYPE_FTS) {
-        if (set_fts_params(params, index_map)) |err| {
-            zvec.zvec_index_params_destroy(params);
-            return err;
-        }
+    if (apply_index_options(params, idx_type, index_map)) |err| {
+        zvec.zvec_index_params_destroy(params);
+        return err;
     }
 
     out.* = params;
     return beam.make(.ok, .{});
+}
+
+/// Applies the metric, quantize and type-specific keys of `index_map` to
+/// `params`. Returns an error term on failure; never destroys `params`.
+fn apply_index_options(params: *zvec.zvec_index_params_t, idx_type: zvec.zvec_index_type_t, index_map: beam.term) ?beam.term {
+    if (common.get_map_value(index_map, "metric")) |mt| {
+        const metric = types.atom_to_metric_type(mt) orelse return invalid_arg("unknown metric");
+        zvec.zvec_clear_error();
+        if (common.check(zvec.zvec_index_params_set_metric_type(params, metric))) |err| return err;
+    }
+
+    if (common.get_map_value(index_map, "quantize")) |qt| {
+        const quantize = types.atom_to_quantize_type(qt) orelse return invalid_arg("unknown quantize type");
+        zvec.zvec_clear_error();
+        if (common.check(zvec.zvec_index_params_set_quantize_type(params, quantize))) |err| return err;
+    }
+
+    return switch (idx_type) {
+        zvec.ZVEC_INDEX_TYPE_HNSW => apply_hnsw(params, index_map),
+        zvec.ZVEC_INDEX_TYPE_IVF => apply_ivf(params, index_map),
+        zvec.ZVEC_INDEX_TYPE_INVERT => apply_invert(params, index_map),
+        zvec.ZVEC_INDEX_TYPE_FTS => set_fts_params(params, index_map),
+        else => null,
+    };
+}
+
+/// Overrides zvec's HNSW build defaults with the optional `m` and
+/// `ef_construction` keys.
+fn apply_hnsw(params: *zvec.zvec_index_params_t, index_map: beam.term) ?beam.term {
+    const m = switch (common.opt(c_int, index_map, "m", zvec.zvec_index_params_get_hnsw_m(params))) {
+        .ok => |v| v,
+        .err => |err| return err,
+    };
+    const ef = switch (common.opt(c_int, index_map, "ef_construction", zvec.zvec_index_params_get_hnsw_ef_construction(params))) {
+        .ok => |v| v,
+        .err => |err| return err,
+    };
+    zvec.zvec_clear_error();
+    return common.check(zvec.zvec_index_params_set_hnsw_params(params, m, ef));
+}
+
+/// Overrides zvec's IVF build defaults with the optional `n_list`, `n_iters`
+/// and `use_soar` keys.
+fn apply_ivf(params: *zvec.zvec_index_params_t, index_map: beam.term) ?beam.term {
+    var n_list: c_int = 0;
+    var n_iters: c_int = 0;
+    var use_soar: bool = false;
+    zvec.zvec_clear_error();
+    if (common.check(zvec.zvec_index_params_get_ivf_params(params, &n_list, &n_iters, &use_soar))) |err| return err;
+
+    n_list = switch (common.opt(c_int, index_map, "n_list", n_list)) {
+        .ok => |v| v,
+        .err => |err| return err,
+    };
+    n_iters = switch (common.opt(c_int, index_map, "n_iters", n_iters)) {
+        .ok => |v| v,
+        .err => |err| return err,
+    };
+    use_soar = switch (common.opt(bool, index_map, "use_soar", use_soar)) {
+        .ok => |v| v,
+        .err => |err| return err,
+    };
+    zvec.zvec_clear_error();
+    return common.check(zvec.zvec_index_params_set_ivf_params(params, n_list, n_iters, use_soar));
+}
+
+/// Applies the optional `enable_range_opt` and `enable_wildcard` keys. Both
+/// default to `false`, not zvec's `true` for range optimization.
+fn apply_invert(params: *zvec.zvec_index_params_t, index_map: beam.term) ?beam.term {
+    const range_opt = switch (common.opt(bool, index_map, "enable_range_opt", false)) {
+        .ok => |v| v,
+        .err => |err| return err,
+    };
+    const wildcard = switch (common.opt(bool, index_map, "enable_wildcard", false)) {
+        .ok => |v| v,
+        .err => |err| return err,
+    };
+    zvec.zvec_clear_error();
+    return common.check(zvec.zvec_index_params_set_invert_params(params, range_opt, wildcard));
 }
 
 const invalid_arg = common.invalid_arg;
@@ -169,6 +208,52 @@ fn fts_index_to_term(idx_params: ?*const zvec.zvec_index_params_t, type_atom: be
 fn cstr_slice(ptr: [*c]const u8) []const u8 {
     if (ptr == null) return "";
     return std.mem.span(@as([*:0]const u8, @ptrCast(ptr)));
+}
+
+/// Builds the `:index` map of a schema field from its index params. Vector
+/// types carry `:metric` and `:quantize` plus their build options; scalar
+/// types carry only their own options.
+fn index_to_term(idx_type: zvec.zvec_index_type_t, idx_params: ?*const zvec.zvec_index_params_t, type_atom: beam.term) beam.term {
+    if (idx_params == null) return beam.make(.{ .type = type_atom }, .{});
+
+    if (idx_type == zvec.ZVEC_INDEX_TYPE_FTS) return fts_index_to_term(idx_params, type_atom);
+
+    if (idx_type == zvec.ZVEC_INDEX_TYPE_INVERT) {
+        var range_opt: bool = false;
+        var wildcard: bool = false;
+        _ = zvec.zvec_index_params_get_invert_params(idx_params, &range_opt, &wildcard);
+        return beam.make(.{ .type = type_atom, .enable_range_opt = range_opt, .enable_wildcard = wildcard }, .{});
+    }
+
+    const metric_atom = types.metric_type_to_atom(zvec.zvec_index_params_get_metric_type(idx_params));
+    const quantize_atom = types.quantize_type_to_atom(zvec.zvec_index_params_get_quantize_type(idx_params));
+
+    if (idx_type == zvec.ZVEC_INDEX_TYPE_HNSW) {
+        return beam.make(.{
+            .type = type_atom,
+            .metric = metric_atom,
+            .quantize = quantize_atom,
+            .m = @as(c_int, zvec.zvec_index_params_get_hnsw_m(idx_params)),
+            .ef_construction = @as(c_int, zvec.zvec_index_params_get_hnsw_ef_construction(idx_params)),
+        }, .{});
+    }
+
+    if (idx_type == zvec.ZVEC_INDEX_TYPE_IVF) {
+        var n_list: c_int = 0;
+        var n_iters: c_int = 0;
+        var use_soar: bool = false;
+        _ = zvec.zvec_index_params_get_ivf_params(idx_params, &n_list, &n_iters, &use_soar);
+        return beam.make(.{
+            .type = type_atom,
+            .metric = metric_atom,
+            .quantize = quantize_atom,
+            .n_list = n_list,
+            .n_iters = n_iters,
+            .use_soar = use_soar,
+        }, .{});
+    }
+
+    return beam.make(.{ .type = type_atom, .metric = metric_atom, .quantize = quantize_atom }, .{});
 }
 
 pub fn build_field_schema(field_map: beam.term) FieldSchemaResult {
@@ -397,124 +482,21 @@ pub fn collection_get_schema(resource_term: beam.term) beam.term {
 
         const is_nullable = zvec.zvec_field_schema_is_nullable(field_ptr);
         const dim = zvec.zvec_field_schema_get_dimension(field_ptr);
-        const has_idx = zvec.zvec_field_schema_has_index(field_ptr);
 
-        var field_entry: beam.term = undefined;
+        var field_entry = beam.make(.{
+            .name = fname_term,
+            .data_type = dt_atom,
+            .nullable = is_nullable,
+            .dimension = @as(u32, dim),
+        }, .{});
 
-        if (has_idx) {
+        if (zvec.zvec_field_schema_has_index(field_ptr)) {
             const idx_type = zvec.zvec_field_schema_get_index_type(field_ptr);
-            const idx_type_atom = types.index_type_to_atom(idx_type);
-
             const idx_params = zvec.zvec_field_schema_get_index_params(field_ptr);
-
-            if (idx_params != null) {
-                const metric = zvec.zvec_index_params_get_metric_type(idx_params);
-                const metric_atom = types.metric_type_to_atom(metric);
-                const quantize = zvec.zvec_index_params_get_quantize_type(idx_params);
-                const quantize_atom = types.quantize_type_to_atom(quantize);
-
-                if (idx_type == zvec.ZVEC_INDEX_TYPE_HNSW) {
-                    const m_val = zvec.zvec_index_params_get_hnsw_m(idx_params);
-                    const ef_val = zvec.zvec_index_params_get_hnsw_ef_construction(idx_params);
-
-                    const index_map = beam.make(.{
-                        .type = idx_type_atom,
-                        .metric = metric_atom,
-                        .quantize = quantize_atom,
-                        .m = @as(c_int, m_val),
-                        .ef_construction = @as(c_int, ef_val),
-                    }, .{});
-
-                    field_entry = beam.make(.{
-                        .name = fname_term,
-                        .data_type = dt_atom,
-                        .nullable = is_nullable,
-                        .dimension = @as(u32, dim),
-                        .index = index_map,
-                    }, .{});
-                } else if (idx_type == zvec.ZVEC_INDEX_TYPE_IVF) {
-                    var n_list: c_int = 0;
-                    var n_iters: c_int = 0;
-                    var use_soar: bool = false;
-                    _ = zvec.zvec_index_params_get_ivf_params(idx_params, &n_list, &n_iters, &use_soar);
-
-                    const index_map = beam.make(.{
-                        .type = idx_type_atom,
-                        .metric = metric_atom,
-                        .quantize = quantize_atom,
-                        .n_list = @as(c_int, n_list),
-                        .n_iters = @as(c_int, n_iters),
-                        .use_soar = use_soar,
-                    }, .{});
-
-                    field_entry = beam.make(.{
-                        .name = fname_term,
-                        .data_type = dt_atom,
-                        .nullable = is_nullable,
-                        .dimension = @as(u32, dim),
-                        .index = index_map,
-                    }, .{});
-                } else if (idx_type == zvec.ZVEC_INDEX_TYPE_INVERT) {
-                    var range_opt: bool = false;
-                    var wildcard: bool = false;
-                    _ = zvec.zvec_index_params_get_invert_params(idx_params, &range_opt, &wildcard);
-
-                    const index_map = beam.make(.{
-                        .type = idx_type_atom,
-                        .enable_range_opt = range_opt,
-                        .enable_wildcard = wildcard,
-                    }, .{});
-
-                    field_entry = beam.make(.{
-                        .name = fname_term,
-                        .data_type = dt_atom,
-                        .nullable = is_nullable,
-                        .dimension = @as(u32, dim),
-                        .index = index_map,
-                    }, .{});
-                } else if (idx_type == zvec.ZVEC_INDEX_TYPE_FTS) {
-                    field_entry = beam.make(.{
-                        .name = fname_term,
-                        .data_type = dt_atom,
-                        .nullable = is_nullable,
-                        .dimension = @as(u32, dim),
-                        .index = fts_index_to_term(idx_params, idx_type_atom),
-                    }, .{});
-                } else {
-                    const index_map = beam.make(.{
-                        .type = idx_type_atom,
-                        .metric = metric_atom,
-                        .quantize = quantize_atom,
-                    }, .{});
-
-                    field_entry = beam.make(.{
-                        .name = fname_term,
-                        .data_type = dt_atom,
-                        .nullable = is_nullable,
-                        .dimension = @as(u32, dim),
-                        .index = index_map,
-                    }, .{});
-                }
-            } else {
-                const index_map = beam.make(.{
-                    .type = idx_type_atom,
-                }, .{});
-
-                field_entry = beam.make(.{
-                    .name = fname_term,
-                    .data_type = dt_atom,
-                    .nullable = is_nullable,
-                    .dimension = @as(u32, dim),
-                    .index = index_map,
-                }, .{});
-            }
-        } else {
-            field_entry = beam.make(.{
-                .name = fname_term,
-                .data_type = dt_atom,
-                .nullable = is_nullable,
-                .dimension = @as(u32, dim),
-            }, .{});
+            const index_term = index_to_term(idx_type, idx_params, types.index_type_to_atom(idx_type));
+            var with_index: e.ErlNifTerm = undefined;
+            std.debug.assert(e.enif_make_map_put(beam.context.env, field_entry.v, beam.make(.index, .{}).v, index_term.v, &with_index) == 1);
+            field_entry = .{ .v = with_index };
         }
 
         fields_list = beam.make_list_cell(field_entry, fields_list, .{});
