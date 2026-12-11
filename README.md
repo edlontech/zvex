@@ -4,10 +4,10 @@ Elixir bindings for [zvec](https://github.com/alibaba/zvec), an in-process vecto
 
 ## Features
 
-- **Vector similarity search** with HNSW, IVF, and flat index types
+- **Vector similarity search** with HNSW, IVF, IVF-RaBitQ, Vamana, DiskANN, and flat index types
 - **Multiple vector types** -- fp16, fp32, fp64, int4, int8, int16, binary32, binary64, and sparse vectors
 - **Distance metrics** -- L2, inner product, cosine, and MIPS-L2
-- **Quantization** -- fp16, int8, and int4 for reduced memory usage
+- **Quantization** -- fp16, int8, int4, and PQ (IVF only) for reduced memory usage
 - **Schema-based collections** with typed fields and index configuration
 - **Document CRUD** -- insert, update, upsert, delete, and fetch operations
 - **Filtered search** with scalar field predicates
@@ -146,11 +146,20 @@ schema =
 
 | Index | Use Case | Key Options |
 |-------|----------|-------------|
-| `:hnsw` | Approximate nearest neighbor search | `:metric`, `:m`, `:ef_construction`, `:quantize` |
-| `:ivf` | Large-scale partitioned search | `:metric`, `:n_list`, `:n_iters`, `:use_soar`, `:quantize` |
-| `:flat` | Exact brute-force search | `:metric`, `:quantize` |
+| `:hnsw` | Approximate nearest neighbor search | `:metric`, `:m`, `:ef_construction`, `:quantize`, `:enable_rotate` |
+| `:ivf` | Large-scale partitioned search | `:metric`, `:n_list`, `:n_iters`, `:use_soar`, `:quantize` (`:fp16`, `:int8`, `:int4`, or `:pq`), `:pq`, `:enable_rotate` |
+| `:ivf_rabitq` | Partitioned search with RaBitQ compression | `:metric`, `:n_list`, `:total_bits`, `:sample_count` |
+| `:vamana` | In-memory graph search | `:metric`, `:max_degree`, `:search_list_size`, `:alpha`, `:saturate_graph`, `:use_contiguous_memory`, `:two_pass_build`, `:quantize`, `:enable_rotate` |
+| `:diskann` | Disk-based graph search | `:metric`, `:max_degree`, `:list_size`, `:pq_chunk_num`, `:quantize`, `:enable_rotate` |
+| `:flat` | Exact brute-force search | `:metric`, `:quantize`, `:enable_rotate` |
 | `:invert` | Scalar field filtering | `:enable_range_opt`, `:enable_wildcard` |
 | `:fts` | Full-text search on `:string` fields (BM25) | `:tokenizer`, `:filters`, `:extra_params` |
+
+Omitted vector options take zvec's defaults, which `Zvex.Collection.schema/1` reads back. Existing collections keep the options stored on disk.
+
+An `:ivf_rabitq` index requires a `:vector_fp32` field with a dimension of 64 to 4095 and an `:l2`, `:ip` or `:cosine` metric. `quantize: :pq` requires an `:ivf` index on a `:vector_fp32` field with one of those metrics. The `:pq` keyword list requires `quantize: :pq` and accepts `:num_chunk`, `:num_bits` (4 or 8), `:fast_scan` (requires `num_bits: 4`), `:opq_iter`, and `:opq_pq_iter`. With `num_bits: 4` the dimension must be divisible by `:num_chunk`. Plain IVF rejects `quantize: :rabitq`.
+
+`:enable_rotate` uses random rotation for `:int8`/`:int4` and learned OPQ with `:pq`. zvec ignores it on IVF_RABITQ. See `Zvex.Collection.Schema.IndexParams` for all defaults and platform requirements.
 
 ### Collections
 
@@ -241,7 +250,7 @@ for result <- results do
 end
 ```
 
-Search algorithm options:
+Search algorithm options (match the field's index type):
 
 ```elixir
 # HNSW - approximate, fast
@@ -250,12 +259,23 @@ Search algorithm options:
 # IVF - partitioned search
 |> Zvex.Query.ivf(nprobe: 16)
 
+# IVF-RaBitQ - clusters to probe
+|> Zvex.Query.ivf_rabitq(nprobe: 10)
+
+# Vamana - search-time candidate list size
+|> Zvex.Query.vamana(ef_search: 200)
+
+# DiskANN - search frontier size
+|> Zvex.Query.diskann(list_size: 300)
+
 # Exact linear scan on an HNSW field
 |> Zvex.Query.hnsw(is_linear: true)
 
 # Flat - params for a :flat index field
 |> Zvex.Query.flat()
 ```
+
+`Zvex.MultiQuery.SubQuery` also supports `ivf_rabitq/2`, `vamana/2`, and `diskann/2`. `Zvex.GroupByQuery.ivf_rabitq/2` supports grouped IVF-RaBitQ search; Vamana and DiskANN do not support group-by. Group-by does not support a refiner on any index type.
 
 Full-text search on an `:fts` field (BM25, higher scores first):
 
