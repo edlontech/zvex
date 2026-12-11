@@ -32,6 +32,7 @@ defmodule Zvex.StreamIntegrationTest do
   defp create_collection(%{test_dir: test_dir}) do
     path = Path.join(test_dir, "coll")
     coll = new_collection(path)
+    on_exit(fn -> Collection.close(coll) end)
     %{collection: coll, path: path}
   end
 
@@ -172,6 +173,108 @@ defmodule Zvex.StreamIntegrationTest do
         assert Enum.sort(seen) == Enum.sort(@seeded)
         assert closed == :ok
       end
+    end
+  end
+
+  describe "stream!/2" do
+    defp stream_pks(stream), do: Enum.map(stream, & &1.pk)
+
+    test "yields every document", %{collection: coll} do
+      for size <- [1, 3, 100] do
+        assert Enum.sort(stream_pks(Collection.stream!(coll, batch_size: size))) ==
+                 Enum.sort(@seeded)
+      end
+
+      assert [%Document{fields: fields} | _] = Enum.to_list(Collection.stream!(coll))
+      assert %{"title" => {:string, _}, "n" => {:int64, _}} = fields
+      refute Map.has_key?(fields, "dense")
+    end
+
+    test "empty collection yields nothing", %{test_dir: test_dir} do
+      {:ok, empty} = Collection.create(Path.join(test_dir, "empty"), schema())
+      assert Enum.to_list(Collection.stream!(empty)) == []
+    end
+
+    test "honors output_fields and include_vector", %{collection: coll} do
+      [doc | _] = Enum.to_list(Collection.stream!(coll, output_fields: ["title"]))
+      assert Map.keys(doc.fields) == ["title"]
+
+      [doc | _] = Enum.to_list(Collection.stream!(coll, include_vector: true))
+      assert {:vector_fp32, <<_::binary-size(16)>>} = doc.fields["dense"]
+    end
+
+    test "invalid output field raises", %{collection: coll} do
+      assert_raise Zvex.Error.Invalid.Argument, fn ->
+        coll |> Collection.stream!(output_fields: ["nope"]) |> Enum.to_list()
+      end
+    end
+
+    test "closed collection raises", %{collection: coll} do
+      :ok = Collection.close(coll)
+
+      assert_raise Zvex.Error.Invalid.FailedPrecondition, fn ->
+        coll |> Collection.stream!() |> Enum.to_list()
+      end
+    end
+
+    test "deleted docs are not yielded", %{collection: coll} do
+      assert {:ok, _} = Collection.delete(coll, ["3", "7"])
+      assert Enum.sort(stream_pks(Collection.stream!(coll))) == Enum.sort(@seeded -- ["3", "7"])
+    end
+
+    test "halting mid-batch closes the iterator", %{collection: coll} do
+      assert [_, _, _] = coll |> Collection.stream!(batch_size: 2) |> Enum.take(3)
+      assert :ok = Collection.close(coll)
+    end
+
+    test "consumer raise closes the iterator", %{collection: coll} do
+      stream =
+        coll
+        |> Collection.stream!(batch_size: 1)
+        |> Stream.with_index()
+        |> Stream.map(fn {_, i} -> if i == 1, do: raise("boom") end)
+
+      assert_raise RuntimeError, "boom", fn -> Stream.run(stream) end
+      assert :ok = Collection.close(coll)
+    end
+
+    test "repeated enumeration is stable", %{collection: coll} do
+      stream = Collection.stream!(coll, batch_size: 4)
+
+      for _ <- 1..20 do
+        assert Enum.sort(stream_pks(stream)) == Enum.sort(@seeded)
+      end
+
+      assert :ok = Collection.close(coll)
+    end
+
+    test "read-only collection streams", %{collection: coll, path: path} do
+      :ok = Collection.close(coll)
+      {:ok, ro} = Collection.open(path, read_only: true)
+      assert Enum.sort(stream_pks(Collection.stream!(ro))) == Enum.sort(@seeded)
+    end
+
+    test "missing vector with include_vector raises", %{test_dir: test_dir} do
+      schema =
+        Schema.new("nullable_vec")
+        |> Schema.add_field("id", :string, primary_key: true)
+        |> Schema.add_field("dense", :vector_fp32,
+          dimension: 4,
+          nullable: true,
+          index: [type: :hnsw, metric: :l2]
+        )
+
+      {:ok, coll} = Collection.create(Path.join(test_dir, "nullable"), schema)
+      doc = Document.new() |> Document.put_pk("novec") |> Document.put("id", "novec")
+      assert {:ok, %{success: 1}} = Collection.insert(coll, [doc])
+
+      assert [%Document{pk: "novec"}] = Enum.to_list(Collection.stream!(coll))
+
+      assert_raise Zvex.Error.Internal.InternalError, fn ->
+        coll |> Collection.stream!(include_vector: true) |> Enum.to_list()
+      end
+
+      assert :ok = Collection.close(coll)
     end
   end
 

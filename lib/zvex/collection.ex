@@ -635,6 +635,82 @@ defmodule Zvex.Collection do
     fetch(collection, primary_keys) |> Zvex.Error.unwrap!()
   end
 
+  @doc """
+  Lazily streams every document in the collection.
+
+  Nothing happens until the stream is enumerated. Each enumeration opens a
+  native iterator over an isolated snapshot taken at that moment: documents
+  written afterwards are not yielded. The iterator is closed when the stream
+  finishes, is halted early (for example by `Enum.take/2`), or raises; if the
+  enumerating process dies, it is closed when garbage collected. Documents
+  come in storage order, which is unspecified.
+
+  ## Options
+
+    * `:output_fields` - scalar fields to return. `[]` (the default) returns
+      all of them. The primary key is always present. Unknown, vector or
+      duplicate names raise `Zvex.Error.Invalid.Argument` on enumeration.
+    * `:include_vector` - whether to return vector fields. Defaults to
+      `false` (zvec's Python binding defaults to `true`). When `true`, the
+      scan raises `Zvex.Error.Internal.InternalError` on any document with
+      no value for a nullable vector field.
+    * `:batch_size` - documents fetched per native call. Defaults to `100`.
+      Affects throughput and peak memory only.
+
+  Invalid options raise `ArgumentError` immediately. Errors during
+  enumeration raise the matching `Zvex.Error` exception.
+
+  ## While a stream is open
+
+  `close/1` and `drop/1` return `{:error, %Zvex.Error.Invalid.FailedPrecondition{}}`,
+  and `create_index/3`, `drop_index/2`, `add_column/3`, `drop_column/2`,
+  `alter_column/3` and `optimize/1` return errors. Writes, `flush/1`,
+  `fetch/2` and queries work normally. Starting a stream while one of those
+  maintenance operations runs raises `Zvex.Error.Invalid.FailedPrecondition`.
+
+  On a writable collection each enumeration seals the current writing
+  segment, so frequent scans leave small segments behind; `optimize/1`
+  merges them. Read-only collections are scanned without writing.
+
+  ## Example
+
+      collection
+      |> Zvex.Collection.stream!(output_fields: ["title"], batch_size: 500)
+      |> Stream.map(fn doc -> doc.pk end)
+      |> Enum.to_list()
+  """
+  @spec stream!(t(), keyword()) :: Enumerable.t(Zvex.Document.t())
+  def stream!(%__MODULE__{} = collection, opts \\ []) do
+    opts = Keyword.validate!(opts, output_fields: [], include_vector: false, batch_size: 100)
+    fields = opts[:output_fields]
+    include_vector = opts[:include_vector]
+    batch_size = opts[:batch_size]
+
+    unless is_list(fields) and Enum.all?(fields, &is_binary/1),
+      do: raise(ArgumentError, "output_fields must be a list of strings")
+
+    unless is_boolean(include_vector),
+      do: raise(ArgumentError, "include_vector must be a boolean")
+
+    unless is_integer(batch_size) and batch_size in 1..0xFFFFFFFF,
+      do: raise(ArgumentError, "batch_size must be a positive integer")
+
+    native_opts = %{output_fields: fields, include_vector: include_vector}
+
+    Stream.resource(
+      fn -> collection.ref |> Zvex.Native.collection_iterator_open(native_opts) |> native!() end,
+      fn iter ->
+        case iter |> Zvex.Native.iterator_next(batch_size) |> native!() do
+          [] -> {:halt, iter}
+          docs -> {Enum.map(docs, &Zvex.Document.from_native_map/1), iter}
+        end
+      end,
+      &Zvex.Native.iterator_close/1
+    )
+  end
+
+  defp native!(result), do: result |> Zvex.Error.from_native() |> Zvex.Error.unwrap!()
+
   defp schema_to_native_map(%Schema{} = schema) do
     %{
       name: schema.name,
