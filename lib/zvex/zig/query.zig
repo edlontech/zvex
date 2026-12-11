@@ -96,7 +96,7 @@ pub fn collection_query(resource_term: beam.term, query_map: beam.term) beam.ter
         return common.make_error_result(rc);
     }
 
-    const results = results_to_term(result_docs, result_count);
+    const results = results_to_term(coll_ptr, result_docs, result_count);
     zvec.zvec_vector_query_destroy(query);
     return results;
 }
@@ -138,7 +138,7 @@ pub fn collection_multi_query(resource_term: beam.term, query_map: beam.term) be
     const rc = zvec.zvec_collection_multi_query(guard.ptr, mq, @ptrCast(&result_docs), &result_count);
     if (rc != zvec.ZVEC_OK) return common.make_error_result(rc);
 
-    return results_to_term(result_docs, result_count);
+    return results_to_term(guard.ptr, result_docs, result_count);
 }
 
 /// Runs a vector query grouped by a scalar field. Returns
@@ -184,6 +184,8 @@ pub fn collection_group_by_query(resource_term: beam.term, query_map: beam.term)
     if (rc != zvec.ZVEC_OK) return common.make_error_result(rc);
     // Group docs are owned by the group array: never pass them to zvec_docs_free.
     defer zvec.zvec_group_results_free(groups, count);
+    const schema = document.load_schema(guard.ptr) orelse return common.make_error_result(zvec.ZVEC_ERROR_INTERNAL_ERROR);
+    defer zvec.zvec_collection_schema_destroy(schema);
 
     var list = beam.make_empty_list(.{});
     var i: usize = count;
@@ -191,7 +193,7 @@ pub fn collection_group_by_query(resource_term: beam.term, query_map: beam.term)
         i -= 1;
         const g = groups[i];
         const value: []const u8 = if (g.group_by_value) |v| std.mem.span(@as([*:0]const u8, @ptrCast(v))) else "";
-        const pair = beam.make(.{ value, docs_to_list(@ptrCast(g.docs), g.doc_count) }, .{});
+        const pair = beam.make(.{ value, docs_to_list(@ptrCast(g.docs), g.doc_count, schema) }, .{});
         list = beam.make_list_cell(pair, list, .{});
     }
     return beam.make(.{ .ok, list }, .{});
@@ -207,21 +209,22 @@ fn set_name(target: anytype, comptime setter: anytype, map: beam.term, comptime 
 }
 
 /// Converts a zvec result array to `{:ok, [result_map]}` and frees it.
-fn results_to_term(result_docs: [*c]?*zvec.zvec_doc_t, result_count: usize) beam.term {
-    const results_list = docs_to_list(result_docs, result_count);
-    zvec.zvec_docs_free(@ptrCast(result_docs), result_count);
-    return beam.make(.{ .ok, results_list }, .{});
+fn results_to_term(coll_ptr: *zvec.zvec_collection_t, result_docs: [*c]?*zvec.zvec_doc_t, result_count: usize) beam.term {
+    defer zvec.zvec_docs_free(@ptrCast(result_docs), result_count);
+    const schema = document.load_schema(coll_ptr) orelse return common.make_error_result(zvec.ZVEC_ERROR_INTERNAL_ERROR);
+    defer zvec.zvec_collection_schema_destroy(schema);
+    return beam.make(.{ .ok, docs_to_list(result_docs, result_count, schema) }, .{});
 }
 
 /// Converts a zvec doc array to a list of result maps, skipping null
 /// entries. Frees nothing; the caller owns the array.
-fn docs_to_list(docs: [*c]?*zvec.zvec_doc_t, count: usize) beam.term {
+fn docs_to_list(docs: [*c]?*zvec.zvec_doc_t, count: usize, schema: *const zvec.zvec_collection_schema_t) beam.term {
     var list = beam.make_empty_list(.{});
     var i: usize = count;
     while (i > 0) {
         i -= 1;
         if (docs[i]) |doc_ptr| {
-            list = beam.make_list_cell(document.extract_query_result_to_term(doc_ptr), list, .{});
+            list = beam.make_list_cell(document.extract_query_result_to_term(doc_ptr, schema), list, .{});
         }
     }
     return list;

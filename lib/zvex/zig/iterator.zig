@@ -23,18 +23,27 @@ pub fn collection_iterator_open(resource_term: beam.term, opts_map: beam.term) b
     if (query.apply_output_fields(opts, zvec.zvec_iterator_options_set_output_fields, opts_map)) |err| return err;
     if (query.apply_bool(opts, zvec.zvec_iterator_options_set_include_vector, opts_map, "include_vector")) |err| return err;
 
+    const schema = document.load_schema(guard.ptr) orelse return common.make_error_result(zvec.ZVEC_ERROR_INTERNAL_ERROR);
+
     var iter: ?*zvec.zvec_doc_iterator_t = null;
     zvec.zvec_clear_error();
     const rc = zvec.zvec_collection_create_iterator(guard.ptr, opts, &iter);
-    if (rc != zvec.ZVEC_OK) return common.make_error_result(rc);
-    const iter_ptr = iter orelse return beam.make(.{ .@"error", .{ beam.make(.internal_error, .{}), "iterator pointer is null after create" } }, .{});
+    if (rc != zvec.ZVEC_OK) {
+        zvec.zvec_collection_schema_destroy(schema);
+        return common.make_error_result(rc);
+    }
+    const iter_ptr = iter orelse {
+        zvec.zvec_collection_schema_destroy(schema);
+        return beam.make(.{ .@"error", .{ beam.make(.internal_error, .{}), "iterator pointer is null after create" } }, .{});
+    };
 
     // Counted while the shared lock is held, so close_collection (exclusive)
     // cannot slip in between the check and the increment.
     _ = @atomicRmw(u32, &guard.data.active_iterators, .Add, 1, .seq_cst);
     coll_res.keep();
-    const res = resource.IteratorResource.create(.{ .ptr = iter_ptr, .collection = coll_res }, .{}) catch {
-        var orphan = resource.IteratorData{ .ptr = iter_ptr, .collection = coll_res };
+    const data = resource.IteratorData{ .ptr = iter_ptr, .schema = schema, .collection = coll_res };
+    const res = resource.IteratorResource.create(data, .{}) catch {
+        var orphan = data;
         resource.close_iterator(&orphan);
         return alloc_error("failed to allocate iterator resource");
     };
@@ -64,7 +73,7 @@ pub fn iterator_next(iterator_term: beam.term, max_term: beam.term) beam.term {
         const rc = zvec.zvec_doc_iterator_next(data.ptr, &doc);
         if (rc != zvec.ZVEC_OK) return common.make_error_result(rc);
         const d = doc orelse break;
-        const term = document.extract_doc_to_term(d);
+        const term = document.extract_doc_to_term(d, data.schema);
         zvec.zvec_doc_destroy(d);
         reversed = beam.make_list_cell(term, reversed, .{});
     }

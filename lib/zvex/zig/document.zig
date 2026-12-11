@@ -259,11 +259,6 @@ pub fn free_built_docs(doc_ptrs: [*]?*zvec.zvec_doc_t, count: usize) void {
 
 fn extract_typed_value(dt: zvec.zvec_data_type_t, ptr: *const anyopaque, size: usize) beam.term {
     return switch (dt) {
-        zvec.ZVEC_DATA_TYPE_STRING => blk: {
-            const cstr: [*:0]const u8 = @ptrCast(@alignCast(ptr));
-            const len = std.mem.len(cstr);
-            break :blk beam.make(@as([*]const u8, @ptrCast(cstr))[0..len], .{});
-        },
         zvec.ZVEC_DATA_TYPE_INT32 => blk: {
             const val: *const i32 = @ptrCast(@alignCast(ptr));
             break :blk beam.make(val.*, .{});
@@ -320,7 +315,34 @@ const probe_types = [_]zvec.zvec_data_type_t{
     zvec.ZVEC_DATA_TYPE_VECTOR_BINARY64,
 };
 
-fn extract_field_value(doc: *const zvec.zvec_doc_t, name_ptr: [*:0]const u8) beam.term {
+/// Reads `name` as `dt`; null when the stored value is not of that type.
+fn extract_as(doc: *const zvec.zvec_doc_t, name_term: beam.term, name_ptr: [*:0]const u8, comptime dt: zvec.zvec_data_type_t) ?beam.term {
+    var val_ptr: ?*const anyopaque = null;
+    var val_size: usize = 0;
+    const rc = zvec.zvec_doc_get_field_value_pointer(doc, name_ptr, dt, &val_ptr, &val_size);
+    if (rc != zvec.ZVEC_OK) return null;
+    const vp = val_ptr orelse return null;
+    return beam.make(.{ name_term, types.data_type_to_atom(dt), extract_typed_value(dt, vp, val_size) }, .{});
+}
+
+/// STRING and BINARY values share storage in a zvec doc, so only the
+/// collection schema can tell them apart.
+fn is_binary_field(schema: ?*const zvec.zvec_collection_schema_t, name_ptr: [*:0]const u8) bool {
+    const s = schema orelse return false;
+    const field = zvec.zvec_collection_schema_get_field(s, name_ptr) orelse return false;
+    return zvec.zvec_field_schema_get_data_type(field) == zvec.ZVEC_DATA_TYPE_BINARY;
+}
+
+/// Loads the collection schema used to decode doc fields by declared type.
+/// The caller destroys it with `zvec_collection_schema_destroy`.
+pub fn load_schema(ptr: *zvec.zvec_collection_t) ?*zvec.zvec_collection_schema_t {
+    var schema: ?*zvec.zvec_collection_schema_t = null;
+    zvec.zvec_clear_error();
+    if (zvec.zvec_collection_get_schema(ptr, &schema) != zvec.ZVEC_OK) return null;
+    return schema;
+}
+
+fn extract_field_value(doc: *const zvec.zvec_doc_t, name_ptr: [*:0]const u8, schema: ?*const zvec.zvec_collection_schema_t) beam.term {
     const name_len = std.mem.len(name_ptr);
     const name_term = beam.make(@as([*]const u8, @ptrCast(name_ptr))[0..name_len], .{});
 
@@ -328,17 +350,12 @@ fn extract_field_value(doc: *const zvec.zvec_doc_t, name_ptr: [*:0]const u8) bea
         return beam.make(.{ name_term, beam.make(.null, .{}), beam.make(.@"nil", .{}) }, .{});
     }
 
+    if (is_binary_field(schema, name_ptr)) {
+        if (extract_as(doc, name_term, name_ptr, zvec.ZVEC_DATA_TYPE_BINARY)) |term| return term;
+    }
+
     inline for (probe_types) |dt| {
-        var val_ptr: ?*const anyopaque = null;
-        var val_size: usize = 0;
-        const rc = zvec.zvec_doc_get_field_value_pointer(doc, name_ptr, dt, &val_ptr, &val_size);
-        if (rc == zvec.ZVEC_OK) {
-            if (val_ptr) |vp| {
-                const type_atom = types.data_type_to_atom(dt);
-                const value = extract_typed_value(dt, vp, val_size);
-                return beam.make(.{ name_term, type_atom, value }, .{});
-            }
-        }
+        if (extract_as(doc, name_term, name_ptr, dt)) |term| return term;
     }
 
     inline for (.{
@@ -361,7 +378,9 @@ fn extract_field_value(doc: *const zvec.zvec_doc_t, name_ptr: [*:0]const u8) bea
     return beam.make(.{ name_term, beam.make(.unknown, .{}), beam.make(.@"nil", .{}) }, .{});
 }
 
-pub fn extract_doc_to_term(doc: *const zvec.zvec_doc_t) beam.term {
+/// Converts `doc` to `%{pk, fields}`. With `schema`, binary fields keep their
+/// type; without it (a deserialized doc) they read back as strings.
+pub fn extract_doc_to_term(doc: *const zvec.zvec_doc_t, schema: ?*const zvec.zvec_collection_schema_t) beam.term {
     var pk_term: beam.term = beam.make(.@"nil", .{});
     const pk_ptr = zvec.zvec_doc_get_pk_copy(doc);
     if (pk_ptr) |pkp| {
@@ -386,7 +405,7 @@ pub fn extract_doc_to_term(doc: *const zvec.zvec_doc_t) beam.term {
     while (fi > 0) {
         fi -= 1;
         const fname: [*:0]const u8 = @ptrCast(field_names[fi]);
-        const entry = extract_field_value(doc, fname);
+        const entry = extract_field_value(doc, fname, schema);
         fields_list = beam.make_list_cell(entry, fields_list, .{});
     }
 
@@ -398,7 +417,7 @@ pub fn extract_doc_to_term(doc: *const zvec.zvec_doc_t) beam.term {
     }, .{});
 }
 
-pub fn extract_query_result_to_term(doc: *const zvec.zvec_doc_t) beam.term {
+pub fn extract_query_result_to_term(doc: *const zvec.zvec_doc_t, schema: ?*const zvec.zvec_collection_schema_t) beam.term {
     var pk_term: beam.term = beam.make(.@"nil", .{});
     const pk_ptr = zvec.zvec_doc_get_pk_copy(doc);
     if (pk_ptr) |pkp| {
@@ -428,7 +447,7 @@ pub fn extract_query_result_to_term(doc: *const zvec.zvec_doc_t) beam.term {
     while (fi > 0) {
         fi -= 1;
         const fname: [*:0]const u8 = @ptrCast(field_names[fi]);
-        const entry = extract_field_value(doc, fname);
+        const entry = extract_field_value(doc, fname, schema);
         fields_list = beam.make_list_cell(entry, fields_list, .{});
     }
 
@@ -519,7 +538,7 @@ pub fn doc_deserialize(binary: beam.term) beam.term {
         return beam.make(.{ .@"error", .{ beam.make(.internal_error, .{}), "deserialize returned null doc" } }, .{});
 
     defer zvec.zvec_doc_destroy(doc_ptr);
-    const result = extract_doc_to_term(doc_ptr);
+    const result = extract_doc_to_term(doc_ptr, null);
 
     return beam.make(.{ .ok, result }, .{});
 }

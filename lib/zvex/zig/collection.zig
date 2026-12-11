@@ -665,18 +665,19 @@ pub fn collection_fetch(resource_term: beam.term, pks_list: beam.term) beam.term
     if (rc != zvec.ZVEC_OK) {
         return common.make_error_result(rc);
     }
+    defer zvec.zvec_docs_free(@ptrCast(result_docs), found_count);
+    const coll_schema = document.load_schema(ptr) orelse return common.make_error_result(zvec.ZVEC_ERROR_INTERNAL_ERROR);
+    defer zvec.zvec_collection_schema_destroy(coll_schema);
 
     var docs_result_list = beam.make_empty_list(.{});
     var di: usize = found_count;
     while (di > 0) {
         di -= 1;
         if (result_docs[di]) |doc_ptr| {
-            const doc_term = document.extract_doc_to_term(doc_ptr);
+            const doc_term = document.extract_doc_to_term(doc_ptr, coll_schema);
             docs_result_list = beam.make_list_cell(doc_term, docs_result_list, .{});
         }
     }
-
-    zvec.zvec_docs_free(@ptrCast(result_docs), found_count);
 
     return beam.make(.{ .ok, docs_result_list }, .{});
 }

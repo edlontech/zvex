@@ -26,6 +26,9 @@ pub const CollectionResource = beam.Resource(CollectionData, root, .{ .Callbacks
 
 pub const IteratorData = struct {
     ptr: *zvec.zvec_doc_iterator_t,
+    /// Used to decode fields by declared type. Schema DDL is rejected while
+    /// an iterator is open, so it stays valid for the iterator's lifetime.
+    schema: *zvec.zvec_collection_schema_t,
     /// Kept (`enif_keep_resource`) for the iterator's lifetime so the
     /// collection is never released while zvec still reads from it.
     collection: CollectionResource,
@@ -48,6 +51,7 @@ pub const IteratorResource = beam.Resource(IteratorData, root, .{ .Callbacks = I
 pub fn close_iterator(data: *IteratorData) void {
     if (@cmpxchgStrong(bool, &data.closed, false, true, .seq_cst, .seq_cst) != null) return;
     zvec.zvec_doc_iterator_close(data.ptr);
+    zvec.zvec_collection_schema_destroy(data.schema);
     _ = @atomicRmw(u32, &data.collection.__payload.active_iterators, .Sub, 1, .seq_cst);
     data.collection.release();
 }

@@ -54,6 +54,47 @@ defmodule Zvex.DocumentIntegrationTest do
     end
   end
 
+  describe "binary fields" do
+    test "read back as binary with every byte, via fetch, query and stream", %{
+      test_dir: test_dir
+    } do
+      schema =
+        Schema.new("binary_fields")
+        |> Schema.add_field("id", :string, primary_key: true)
+        |> Schema.add_field("blob", :binary)
+        |> Schema.add_field("title", :string)
+        |> Schema.add_field("embedding", :vector_fp32,
+          dimension: 4,
+          index: [type: :hnsw, metric: :l2]
+        )
+
+      {:ok, coll} = Collection.create(Path.join(test_dir, "bin"), schema)
+      on_exit(fn -> Collection.close(coll) end)
+
+      doc =
+        build_doc("a", [1.0, 1.0, 1.0, 1.0])
+        |> Document.put("blob", <<65, 0, 66>>, :binary)
+        |> Document.put("title", "t")
+
+      assert {:ok, %{success: 1}} = Collection.insert(coll, doc)
+
+      assert {:ok, [fetched]} = Collection.fetch(coll, ["a"])
+
+      assert {:ok, [result]} =
+               Zvex.Query.new()
+               |> Zvex.Query.field("embedding")
+               |> Zvex.Query.vector([1.0, 1.0, 1.0, 1.0])
+               |> Zvex.Query.execute(coll)
+
+      [streamed] = Enum.to_list(Collection.stream!(coll))
+
+      for fields <- [fetched.fields, result.fields, streamed.fields] do
+        assert fields["blob"] == {:binary, <<65, 0, 66>>}
+        assert fields["title"] == {:string, "t"}
+      end
+    end
+  end
+
   describe "batch insert" do
     setup [:create_collection]
 
