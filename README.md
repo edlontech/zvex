@@ -157,7 +157,7 @@ schema =
 
 Omitted vector options take zvec's defaults, which `Zvex.Collection.schema/1` reads back. Existing collections keep the options stored on disk.
 
-An `:ivf_rabitq` index requires a `:vector_fp32` field with a dimension of 64 to 4095 and an `:l2`, `:ip` or `:cosine` metric. `quantize: :pq` requires an `:ivf` index on a `:vector_fp32` field with one of those metrics. The `:pq` keyword list requires `quantize: :pq` and accepts `:num_chunk`, `:num_bits` (4 or 8), `:fast_scan` (requires `num_bits: 4`), `:opq_iter`, and `:opq_pq_iter`. With `num_bits: 4` the dimension must be divisible by `:num_chunk`. Plain IVF rejects `quantize: :rabitq`.
+An `:ivf_rabitq` index requires a `:vector_fp32` field with a dimension of 64 to 4095 and an `:l2`, `:ip` or `:cosine` metric. `quantize: :pq` requires an `:ivf` index on a `:vector_fp32` field with one of those metrics. The `:pq` keyword list requires `quantize: :pq` and accepts `:num_chunk`, `:num_bits` (4 or 8), `:fast_scan` (requires `num_bits: 4`), `:opq_iter`, and `:opq_pq_iter`. With `num_bits: 4` the dimension must be divisible by `:num_chunk`. `quantize: :rabitq` is accepted only on an `:ivf_rabitq` index, which accepts no other `:quantize`.
 
 `:enable_rotate` uses random rotation for `:int8`/`:int4` and learned OPQ with `:pq`. zvec ignores it on IVF_RABITQ. See `Zvex.Collection.Schema.IndexParams` for all defaults and platform requirements.
 

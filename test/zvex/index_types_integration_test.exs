@@ -98,15 +98,7 @@ defmodule Zvex.IndexTypesIntegrationTest do
     Enum.find(schema.fields, &(&1.name == "v")).index
   end
 
-  defp query(coll) do
-    Query.new()
-    |> Query.field("v")
-    |> Query.vector(vector(7))
-    |> Query.top_k(@top_k)
-    |> Query.execute(coll)
-  end
-
-  defp query(coll, params_fun) do
+  defp query(coll, params_fun \\ & &1) do
     Query.new()
     |> Query.field("v")
     |> Query.vector(vector(7))
@@ -178,6 +170,7 @@ defmodule Zvex.IndexTypesIntegrationTest do
       coll = create_seeded(dir, "c", index_opts)
 
       assert {:ok, [_ | _]} = query(coll)
+      assert {:ok, [_ | _]} = query(coll, &Query.ivf(&1, nprobe: 4))
       assert %{quantize: :pq, pq: @pq, enable_rotate: true} = field_index(coll)
     end
 
@@ -214,6 +207,15 @@ defmodule Zvex.IndexTypesIntegrationTest do
       assert msg =~ "pq"
     end
 
+    test "unknown pq keys are rejected", %{test_dir: dir} do
+      for pq <- [%{"num_bits" => 5}, [num_bitz: 4]] do
+        index_opts = [type: :ivf, metric: :l2, quantize: :pq, pq: pq]
+
+        assert {:error, %Zvex.Error.Invalid.Argument{}} =
+                 Collection.create(Path.join(dir, "c"), schema(index_opts))
+      end
+    end
+
     test "enable_rotate round-trips on hnsw", %{test_dir: dir} do
       {:ok, rotated} =
         Collection.create(
@@ -226,6 +228,24 @@ defmodule Zvex.IndexTypesIntegrationTest do
 
       assert %{enable_rotate: true} = field_index(rotated)
       assert %{enable_rotate: false} = field_index(plain)
+    end
+
+    test "quantize rabitq pairs only with ivf_rabitq", %{test_dir: dir} do
+      for {name, index_opts} <- [
+            hnsw: [type: :hnsw, metric: :l2, quantize: :rabitq],
+            ivf_rabitq: [type: :ivf_rabitq, metric: :l2, quantize: :int8]
+          ] do
+        assert {:error, %Zvex.Error.Invalid.Argument{}} =
+                 Collection.create(Path.join(dir, "#{name}"), schema(index_opts))
+      end
+
+      {:ok, coll} =
+        Collection.create(
+          Path.join(dir, "explicit"),
+          schema(type: :ivf_rabitq, metric: :l2, quantize: :rabitq)
+        )
+
+      assert %{type: :ivf_rabitq, quantize: :rabitq} = field_index(coll)
     end
 
     test "ivf_rabitq readback has no enable_rotate", %{test_dir: dir} do
@@ -286,17 +306,20 @@ defmodule Zvex.IndexTypesIntegrationTest do
       assert {:error, _} = query(seeded(dir, :ivf_rabitq), &Query.ivf_rabitq(&1, nprobe: 0))
     end
 
-    test "group-by without params on vamana returns an error", %{test_dir: dir} do
-      coll = seeded(dir, :vamana)
-
-      assert {:error, _} =
-               GroupByQuery.new("v", vector(7), by: "grp") |> GroupByQuery.execute(coll)
+    test "group-by without params on vamana or diskann returns an error", %{test_dir: dir} do
+      for type <- [:vamana, :diskann] do
+        assert {:error, _} =
+                 GroupByQuery.new("v", vector(7), by: "grp")
+                 |> GroupByQuery.execute(seeded(dir, type))
+      end
     end
 
     test "mismatched params type is rejected", %{test_dir: dir} do
       coll = seeded(dir, :ivf_rabitq)
 
-      assert {:error, %Zvex.Error.Invalid.Argument{}} = query(coll, &Query.vamana/1)
+      assert {:error, %Zvex.Error.Invalid.Argument{message: msg}} = query(coll, &Query.vamana/1)
+      assert msg =~ "IVF_RABITQ"
+      assert msg =~ "VAMANA"
     end
 
     test "wrong-type query option is rejected", %{test_dir: dir} do

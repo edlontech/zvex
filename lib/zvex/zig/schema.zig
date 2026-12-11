@@ -60,6 +60,8 @@ fn apply_index_options(params: *zvec.zvec_index_params_t, idx_type: zvec.zvec_in
 
     if (common.get_map_value(index_map, "quantize")) |qt| {
         const quantize = types.atom_to_quantize_type(qt) orelse return invalid_arg("unknown quantize type");
+        if (idx_type == zvec.ZVEC_INDEX_TYPE_IVF_RABITQ and quantize != zvec.ZVEC_QUANTIZE_TYPE_RABITQ) return invalid_arg("an :ivf_rabitq index only supports quantize :rabitq");
+        if (quantize == zvec.ZVEC_QUANTIZE_TYPE_RABITQ and idx_type != zvec.ZVEC_INDEX_TYPE_IVF_RABITQ) return invalid_arg("quantize :rabitq requires an :ivf_rabitq index");
         if (quantize == zvec.ZVEC_QUANTIZE_TYPE_PQ and idx_type != zvec.ZVEC_INDEX_TYPE_IVF) return invalid_arg("quantize :pq requires an :ivf index");
         zvec.zvec_clear_error();
         if (common.check(zvec.zvec_index_params_set_quantize_type(params, quantize))) |err| return err;
@@ -85,6 +87,13 @@ fn apply_index_options(params: *zvec.zvec_index_params_t, idx_type: zvec.zvec_in
 fn apply_quantizer(params: *zvec.zvec_index_params_t, index_map: beam.term) ?beam.term {
     if (common.get_map_value(index_map, "pq")) |pq_map| {
         if (e.enif_is_map(beam.context.env, pq_map.v) == 0) return invalid_arg("pq must be a keyword list");
+        var size: usize = 0;
+        _ = e.enif_get_map_size(beam.context.env, pq_map.v, &size);
+        var known: usize = 0;
+        for ([_][]const u8{ "num_chunk", "num_bits", "fast_scan", "opq_iter", "opq_pq_iter" }) |key| {
+            if (common.get_map_value(pq_map, key) != null) known += 1;
+        }
+        if (size != known) return invalid_arg("pq has unknown keys");
         if (zvec.zvec_index_params_get_quantize_type(params) != zvec.ZVEC_QUANTIZE_TYPE_PQ) return invalid_arg("pq requires quantize: :pq");
 
         var pq: zvec.zvec_pq_quantizer_params_t = undefined;

@@ -11,7 +11,7 @@ defmodule Zvex.Collection.Schema.IndexParams do
   |---|---|---|
   | `:type` | all | **Required.** Index algorithm: `:hnsw`, `:ivf`, `:flat`, `:ivf_rabitq`, `:vamana`, `:diskann`, `:invert`, or `:fts`. |
   | `:metric` | vector | Distance metric: `:l2`, `:ip`, `:cosine`, or `:mipsl2`. |
-  | `:quantize` | vector | Quantization: `:fp16`, `:int8`, `:int4`, `:pq` (IVF only), or `:rabitq`. |
+  | `:quantize` | vector | Quantization: `:fp16`, `:int8`, `:int4`, `:pq` (IVF only), or `:rabitq` (IVF_RABITQ only). An `:ivf_rabitq` index accepts only `:rabitq`, which it uses by default. |
   | `:enable_rotate` | vector | Rotate vectors before quantization: random rotation for `:int8`/`:int4`, learned OPQ with `:pq`. zvec ignores it on IVF_RABITQ. |
   | `:pq` | IVF | Keyword list of PQ settings; requires `quantize: :pq` on an `:ivf` index: `:num_chunk` (default 8), `:num_bits` (4 or 8, default 8), `:fast_scan` (requires `num_bits: 4`, default `false`), `:opq_iter` (default 5), `:opq_pq_iter` (default 4). |
   | `:m` | HNSW | Max connections per node (higher = better recall, more memory). |
@@ -37,8 +37,8 @@ defmodule Zvex.Collection.Schema.IndexParams do
 
   Omitted vector options take zvec's defaults, which `Zvex.Collection.schema/1`
   reads back. `:enable_range_opt` and `:enable_wildcard` default to `false`. An
-  option of the wrong type (for example `m: "32"`), or an unknown `:metric` or
-  `:quantize`, returns `Zvex.Error.Invalid.Argument`.
+  option of the wrong type (for example `m: "32"`), an unknown `:metric` or
+  `:quantize`, or an unknown `:pq` key returns `Zvex.Error.Invalid.Argument`.
 
   An `:ivf_rabitq` index requires a `:vector_fp32` field with a dimension of
   64 to 4095 and an `:l2`, `:ip` or `:cosine` metric; zvec rejects anything
@@ -47,7 +47,7 @@ defmodule Zvex.Collection.Schema.IndexParams do
   `quantize: :pq` requires an `:ivf` index on a `:vector_fp32` field with an
   `:l2`, `:ip` or `:cosine` metric, and `:pq` without `quantize: :pq` is
   rejected. With `num_bits: 4` the dimension must be divisible by
-  `:num_chunk`. Plain IVF rejects `quantize: :rabitq`.
+  `:num_chunk`.
 
   IVF_RABITQ needs arm64, or x86_64 with AVX2 or AVX512, on Linux or macOS.
   DiskANN needs x86_64 or arm64 on Linux, macOS or Windows. Only macOS arm64
