@@ -15,7 +15,7 @@ defmodule Zvex.MixProject do
       zvex_use_precompiled: use_precompiled,
       description: description(),
       package: package(),
-      version: "0.4.8",
+      version: "0.5.0",
       elixir: "~> 1.19",
       start_permanent: Mix.env() == :prod,
       elixirc_paths: elixirc_paths(Mix.env()),
