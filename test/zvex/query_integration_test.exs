@@ -218,6 +218,20 @@ defmodule Zvex.QueryIntegrationTest do
       assert {:ok, [top]} = Query.execute(q, coll)
       assert top.pk == "doc-1"
     end
+
+    test "hnsw params without :ef work on an optimized index", %{collection: coll} do
+      seed_and_flush(coll)
+      assert :ok = Collection.optimize(coll)
+
+      q =
+        Query.new()
+        |> Query.field("embedding")
+        |> Query.vector([1.0, 0.0, 0.0, 0.0])
+        |> Query.top_k(1)
+
+      assert {:ok, [%{pk: "doc-1"}]} = Query.execute(Query.hnsw(q), coll)
+      assert {:ok, [%{pk: "doc-1"}]} = Query.execute(Query.hnsw(q, is_linear: true), coll)
+    end
   end
 
   describe "error paths" do

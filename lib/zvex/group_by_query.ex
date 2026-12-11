@@ -117,7 +117,7 @@ defmodule Zvex.GroupByQuery do
 
   ## Options
 
-  - `:ef` (search-time expansion factor), `:radius`, `:is_linear`, `:use_refiner`.
+  - `:ef` (search-time expansion factor, 1 to 2048, default `300`), `:radius`, `:is_linear`, `:use_refiner`.
 
   zvec rejects `use_refiner: true` for group-by queries.
   """

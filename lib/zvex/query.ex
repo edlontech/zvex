@@ -160,7 +160,7 @@ defmodule Zvex.Query do
 
   ## Options
 
-  - `:ef` — search-time expansion factor (higher = better recall, slower search).
+  - `:ef` — search-time expansion factor, 1 to 2048 (default `300`; higher = better recall, slower search).
   - `:radius`, `:use_refiner`.
   - `:is_linear` — when `true`, scans every vector for exact results.
   """

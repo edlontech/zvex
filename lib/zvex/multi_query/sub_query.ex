@@ -97,7 +97,7 @@ defmodule Zvex.MultiQuery.SubQuery do
 
   ## Options
 
-  - `:ef` (search-time expansion factor), `:radius`, `:is_linear`, `:use_refiner`.
+  - `:ef` (search-time expansion factor, 1 to 2048, default `300`), `:radius`, `:is_linear`, `:use_refiner`.
   """
   @spec hnsw(t(), keyword()) :: t()
   def hnsw(%__MODULE__{} = sub, opts \\ []), do: %{sub | params: {:hnsw, opts}}

@@ -440,7 +440,8 @@ fn apply_params(target: anytype, comptime set_hnsw: anytype, comptime set_ivf: a
     const opts_map = beam.term{ .v = tuple_ptr[1] };
 
     if (common.atom_eql(type_term, "hnsw")) {
-        const ef: c_int = if (common.get_map_value(opts_map, "ef")) |t| (common.get_int_from_term(c_int, t) orelse 0) else 0;
+        // 300 is zvec's kDefaultHnswEfSearch; an optimized HNSW index rejects ef 0.
+        const ef: c_int = if (common.get_map_value(opts_map, "ef")) |t| (common.get_int_from_term(c_int, t) orelse 300) else 300;
         const radius: f32 = if (common.get_map_value(opts_map, "radius")) |t| (common.get_float_from_term(t) orelse 0.0) else 0.0;
         const linear: bool = if (common.get_map_value(opts_map, "is_linear")) |t| common.atom_eql(t, "true") else false;
         const refiner: bool = if (common.get_map_value(opts_map, "use_refiner")) |t| common.atom_eql(t, "true") else false;
