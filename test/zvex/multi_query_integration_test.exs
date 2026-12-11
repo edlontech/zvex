@@ -143,6 +143,18 @@ defmodule Zvex.MultiQueryIntegrationTest do
       assert {:error, %Zvex.Error.Invalid.Argument{}} = MultiQuery.execute(mq, coll)
     end
 
+    test "flat params on an HNSW field return a type mismatch", %{collection: coll} do
+      mq =
+        MultiQuery.new()
+        |> MultiQuery.add(SubQuery.flat(dense_e1()))
+        |> MultiQuery.add(dense2_e1())
+
+      assert {:error, %Zvex.Error.Invalid.Argument{message: message}} =
+               MultiQuery.execute(mq, coll)
+
+      assert message =~ "got FLAT"
+    end
+
     test "unknown field returns error", %{collection: coll} do
       mq =
         MultiQuery.new()

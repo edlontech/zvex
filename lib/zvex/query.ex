@@ -161,6 +161,8 @@ defmodule Zvex.Query do
   ## Options
 
   - `:ef` — search-time expansion factor (higher = better recall, slower search).
+  - `:radius`, `:use_refiner`.
+  - `:is_linear` — when `true`, scans every vector for exact results.
   """
   @spec hnsw(t(), keyword()) :: t()
   def hnsw(%__MODULE__{} = query, opts \\ []) do
@@ -172,7 +174,7 @@ defmodule Zvex.Query do
 
   ## Options
 
-  - `:n_probe` — number of partitions to scan (higher = better recall, slower search).
+  - `:nprobe` — number of partitions to scan (higher = better recall, slower search).
   """
   @spec ivf(t(), keyword()) :: t()
   def ivf(%__MODULE__{} = query, opts \\ []) do
@@ -191,7 +193,16 @@ defmodule Zvex.Query do
     %{query | params: {:fts, opts}}
   end
 
-  @doc "Selects brute-force flat scan. Guarantees exact results at the cost of speed."
+  @doc """
+  Selects FLAT search params, for a field with a `:flat` index.
+
+  zvec rejects these params on other index types. For an exact linear scan on
+  an HNSW field, use `hnsw(query, is_linear: true)`.
+
+  ## Options
+
+  - `:radius`, `:use_refiner`, `:scale_factor` (default `10.0`).
+  """
   @spec flat(t(), keyword()) :: t()
   def flat(%__MODULE__{} = query, opts \\ []) do
     %{query | params: {:flat, opts}}

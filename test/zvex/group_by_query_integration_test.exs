@@ -150,13 +150,12 @@ defmodule Zvex.GroupByQueryIntegrationTest do
     test "flat params on a FLAT index", %{collection: coll} do
       flat_field = GroupByQuery.new("dense_flat", @zero, by: "group_id")
 
-      # zvec 0.9.0 rejects the HNSW-based params flat/2 sends on a FLAT index;
-      # a FLAT index already scans linearly without params.
-      assert {:error, %Zvex.Error.Invalid.Argument{}} =
-               flat_field |> GroupByQuery.flat() |> GroupByQuery.execute(coll)
-
+      assert {:ok, [_, _]} = flat_field |> GroupByQuery.flat() |> GroupByQuery.execute(coll)
       assert {:ok, [_, _]} = GroupByQuery.execute(flat_field, coll)
-      assert {:ok, [_, _]} = query() |> GroupByQuery.flat() |> GroupByQuery.execute(coll)
+
+      # zvec requires query params to match the field's index type.
+      assert {:error, %Zvex.Error.Invalid.Argument{}} =
+               query() |> GroupByQuery.flat() |> GroupByQuery.execute(coll)
     end
   end
 

@@ -113,11 +113,14 @@ defmodule Zvex.MultiQuery.SubQuery do
   def ivf(%__MODULE__{} = sub, opts \\ []), do: %{sub | params: {:ivf, opts}}
 
   @doc """
-  Selects a brute-force flat scan for this sub-query.
+  Selects FLAT search params, for a field with a `:flat` index.
+
+  zvec rejects these params on other index types. For an exact linear scan on
+  an HNSW field, use `hnsw(sub, is_linear: true)`.
 
   ## Options
 
-  - `:radius`, `:use_refiner`.
+  - `:radius`, `:use_refiner`, `:scale_factor` (default `10.0`).
   """
   @spec flat(t(), keyword()) :: t()
   def flat(%__MODULE__{} = sub, opts \\ []), do: %{sub | params: {:flat, opts}}

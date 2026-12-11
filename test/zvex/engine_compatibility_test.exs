@@ -91,13 +91,18 @@ defmodule Zvex.EngineCompatibilityTest do
 
       case index do
         :hnsw ->
-          assert {:ok, [%{pk: "one"}]} = Query.execute(Query.flat(query), coll)
+          assert {:ok, [%{pk: "one"}]} =
+                   Query.execute(Query.hnsw(query, is_linear: true), coll)
+
+          assert {:error, %Zvex.Error.Invalid.Argument{}} =
+                   Query.execute(Query.flat(query), coll)
 
           assert {:error, %Zvex.Error.Invalid.Argument{}} =
                    Query.execute(Query.hnsw(query, use_refiner: true), coll)
 
         :flat ->
-          assert {:error, %_{} = _error} = Query.execute(Query.flat(query), coll)
+          assert {:ok, [%{pk: "one"}]} = Query.execute(Query.flat(query, radius: 0.0), coll)
+          assert {:error, %_{} = _error} = Query.execute(Query.hnsw(query), coll)
 
         :ivf ->
           assert {:ok, [%{pk: "one"}]} = Query.execute(Query.ivf(query, nprobe: 1), coll)

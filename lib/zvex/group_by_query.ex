@@ -125,15 +125,14 @@ defmodule Zvex.GroupByQuery do
   def hnsw(%__MODULE__{} = q, opts \\ []), do: %{q | params: {:hnsw, opts}}
 
   @doc """
-  Selects a brute-force flat scan on an HNSW-indexed field.
+  Selects FLAT search params, for a field with a `:flat` index.
 
-  On a FLAT-indexed field, do not set params: zvec 0.9.0 rejects these with
-  `Zvex.Error.Invalid.Argument` ("query params type mismatch"), and a FLAT
-  index already scans linearly.
+  zvec rejects these params on other index types. For an exact linear scan on
+  an HNSW field, use `hnsw(q, is_linear: true)`.
 
   ## Options
 
-  - `:radius`.
+  - `:radius`, `:scale_factor` (default `10.0`).
   """
   @spec flat(t(), keyword()) :: t()
   def flat(%__MODULE__{} = q, opts \\ []), do: %{q | params: {:flat, opts}}

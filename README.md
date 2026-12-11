@@ -248,9 +248,12 @@ Search algorithm options:
 |> Zvex.Query.hnsw(ef: 200)
 
 # IVF - partitioned search
-|> Zvex.Query.ivf(n_probe: 16)
+|> Zvex.Query.ivf(nprobe: 16)
 
-# Flat - exact brute-force
+# Exact linear scan on an HNSW field
+|> Zvex.Query.hnsw(is_linear: true)
+
+# Flat - params for a :flat index field
 |> Zvex.Query.flat()
 ```
 

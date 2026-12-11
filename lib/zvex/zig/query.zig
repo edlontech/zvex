@@ -81,7 +81,7 @@ pub fn collection_query(resource_term: beam.term, query_map: beam.term) beam.ter
         return err;
     }
 
-    if (apply_params(query, zvec.zvec_vector_query_set_hnsw_params, zvec.zvec_vector_query_set_ivf_params, zvec.zvec_vector_query_set_fts_params, query_map)) |err| {
+    if (apply_params(query, zvec.zvec_vector_query_set_hnsw_params, zvec.zvec_vector_query_set_ivf_params, zvec.zvec_vector_query_set_flat_params, zvec.zvec_vector_query_set_fts_params, query_map)) |err| {
         zvec.zvec_vector_query_destroy(query);
         return err;
     }
@@ -175,7 +175,7 @@ pub fn collection_group_by_query(resource_term: beam.term, query_map: beam.term)
     if (apply_filter(q, zvec.zvec_group_by_vector_query_set_filter, query_map)) |err| return err;
     if (apply_output_fields(q, zvec.zvec_group_by_vector_query_set_output_fields, query_map)) |err| return err;
     if (apply_bool(q, zvec.zvec_group_by_vector_query_set_include_vector, query_map, "include_vector")) |err| return err;
-    if (apply_params(q, zvec.zvec_group_by_vector_query_set_hnsw_params, null, null, query_map)) |err| return err;
+    if (apply_params(q, zvec.zvec_group_by_vector_query_set_hnsw_params, null, zvec.zvec_group_by_vector_query_set_flat_params, null, query_map)) |err| return err;
 
     zvec.zvec_clear_error();
     var groups: [*c]zvec.zvec_group_result_t = null;
@@ -264,7 +264,7 @@ fn add_sub_query(mq: *zvec.zvec_multi_query_t, sub_map: beam.term) ?beam.term {
         }
     }
 
-    if (apply_params(sub, zvec.zvec_sub_query_set_hnsw_params, zvec.zvec_sub_query_set_ivf_params, zvec.zvec_sub_query_set_fts_params, sub_map)) |err| return err;
+    if (apply_params(sub, zvec.zvec_sub_query_set_hnsw_params, zvec.zvec_sub_query_set_ivf_params, zvec.zvec_sub_query_set_flat_params, zvec.zvec_sub_query_set_fts_params, sub_map)) |err| return err;
 
     zvec.zvec_clear_error();
     return check(zvec.zvec_multi_query_add_sub_query(mq, sub));
@@ -429,7 +429,7 @@ fn apply_fts(target: anytype, comptime set_fts: anytype, map: beam.term) ?beam.t
 /// of `map` to `target`. The setters take ownership of the params on success;
 /// on failure the params are freed here. Pass `null` as `set_ivf` or `set_fts`
 /// to reject those params with an invalid-argument error.
-fn apply_params(target: anytype, comptime set_hnsw: anytype, comptime set_ivf: anytype, comptime set_fts: anytype, map: beam.term) ?beam.term {
+fn apply_params(target: anytype, comptime set_hnsw: anytype, comptime set_ivf: anytype, comptime set_flat: anytype, comptime set_fts: anytype, map: beam.term) ?beam.term {
     const params_term = common.get_map_value(map, "params") orelse return null;
     if (common.atom_eql(params_term, "nil")) return null;
 
@@ -439,20 +439,13 @@ fn apply_params(target: anytype, comptime set_hnsw: anytype, comptime set_ivf: a
     const type_term = beam.term{ .v = tuple_ptr[0] };
     const opts_map = beam.term{ .v = tuple_ptr[1] };
 
-    const is_flat = common.atom_eql(type_term, "flat");
-    if (is_flat or common.atom_eql(type_term, "hnsw")) {
-        // Flat (brute-force) search is implemented via HNSW params
-        // with is_linear=true, which forces a linear scan. Using the
-        // flat params API directly segfaults because the C library
-        // dispatches on the *index* type (e.g. HNSW) and then
-        // dynamic_casts the query params to the matching C++ class
-        // without a null-check.
-        const ef: c_int = if (is_flat) 0 else if (common.get_map_value(opts_map, "ef")) |t| (common.get_int_from_term(c_int, t) orelse 0) else 0;
+    if (common.atom_eql(type_term, "hnsw")) {
+        const ef: c_int = if (common.get_map_value(opts_map, "ef")) |t| (common.get_int_from_term(c_int, t) orelse 0) else 0;
         const radius: f32 = if (common.get_map_value(opts_map, "radius")) |t| (common.get_float_from_term(t) orelse 0.0) else 0.0;
-        const linear: bool = is_flat or if (common.get_map_value(opts_map, "is_linear")) |t| common.atom_eql(t, "true") else false;
+        const linear: bool = if (common.get_map_value(opts_map, "is_linear")) |t| common.atom_eql(t, "true") else false;
         const refiner: bool = if (common.get_map_value(opts_map, "use_refiner")) |t| common.atom_eql(t, "true") else false;
         const hnsw = zvec.zvec_query_params_hnsw_create(ef, radius, linear, refiner) orelse
-            return alloc_error(if (is_flat) "failed to allocate flat params" else "failed to allocate hnsw params");
+            return alloc_error("failed to allocate hnsw params");
         zvec.zvec_clear_error();
         const rc = set_hnsw(target, hnsw);
         if (rc != zvec.ZVEC_OK) {
@@ -492,6 +485,28 @@ fn apply_params(target: anytype, comptime set_hnsw: anytype, comptime set_ivf: a
                 zvec.zvec_query_params_ivf_destroy(ivf);
                 return common.make_error_result(rc);
             }
+        }
+    } else if (common.atom_eql(type_term, "flat")) {
+        const refiner: bool = if (common.get_map_value(opts_map, "use_refiner")) |t| common.atom_eql(t, "true") else false;
+        // 10.0 is zvec's kDefaultFlatRefineScaleFactor.
+        const scale: f32 = if (common.get_map_value(opts_map, "scale_factor")) |t| (common.get_float_from_term(t) orelse 10.0) else 10.0;
+        const flat = zvec.zvec_query_params_flat_create(refiner, scale) orelse
+            return alloc_error("failed to allocate flat params");
+        if (common.get_map_value(opts_map, "radius")) |r_term| {
+            if (common.get_float_from_term(r_term)) |r| {
+                zvec.zvec_clear_error();
+                const rc = zvec.zvec_query_params_flat_set_radius(flat, r);
+                if (rc != zvec.ZVEC_OK) {
+                    zvec.zvec_query_params_flat_destroy(flat);
+                    return common.make_error_result(rc);
+                }
+            }
+        }
+        zvec.zvec_clear_error();
+        const rc = set_flat(target, flat);
+        if (rc != zvec.ZVEC_OK) {
+            zvec.zvec_query_params_flat_destroy(flat);
+            return common.make_error_result(rc);
         }
     } else if (common.atom_eql(type_term, "fts")) {
         if (@TypeOf(set_fts) == @TypeOf(null)) {
