@@ -88,6 +88,9 @@ pub fn atom_to_index_type(term_val: beam.term) ?zvec.zvec_index_type_t {
     if (common.atom_eql(term_val, "hnsw")) return zvec.ZVEC_INDEX_TYPE_HNSW;
     if (common.atom_eql(term_val, "ivf")) return zvec.ZVEC_INDEX_TYPE_IVF;
     if (common.atom_eql(term_val, "flat")) return zvec.ZVEC_INDEX_TYPE_FLAT;
+    if (common.atom_eql(term_val, "ivf_rabitq")) return zvec.ZVEC_INDEX_TYPE_IVF_RABITQ;
+    if (common.atom_eql(term_val, "vamana")) return zvec.ZVEC_INDEX_TYPE_VAMANA;
+    if (common.atom_eql(term_val, "diskann")) return zvec.ZVEC_INDEX_TYPE_DISKANN;
     if (common.atom_eql(term_val, "invert")) return zvec.ZVEC_INDEX_TYPE_INVERT;
     if (common.atom_eql(term_val, "fts")) return zvec.ZVEC_INDEX_TYPE_FTS;
     return null;
@@ -98,6 +101,9 @@ pub fn index_type_to_atom(it: zvec.zvec_index_type_t) beam.term {
         zvec.ZVEC_INDEX_TYPE_HNSW => beam.make(.hnsw, .{}),
         zvec.ZVEC_INDEX_TYPE_IVF => beam.make(.ivf, .{}),
         zvec.ZVEC_INDEX_TYPE_FLAT => beam.make(.flat, .{}),
+        zvec.ZVEC_INDEX_TYPE_IVF_RABITQ => beam.make(.ivf_rabitq, .{}),
+        zvec.ZVEC_INDEX_TYPE_VAMANA => beam.make(.vamana, .{}),
+        zvec.ZVEC_INDEX_TYPE_DISKANN => beam.make(.diskann, .{}),
         zvec.ZVEC_INDEX_TYPE_INVERT => beam.make(.invert, .{}),
         zvec.ZVEC_INDEX_TYPE_FTS => beam.make(.fts, .{}),
         else => beam.make(.undefined, .{}),

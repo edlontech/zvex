@@ -230,6 +230,19 @@ defmodule Zvex.Collection.SchemaTest do
       end
     end
 
+    test "new vector index types validate on vector fields" do
+      for type <- [:ivf_rabitq, :vamana, :diskann] do
+        vector =
+          minimal_schema()
+          |> Schema.add_field("v", :vector_fp32, dimension: 64, index: [type: type])
+
+        assert :ok = Schema.validate(vector), "expected :ok for #{type}"
+
+        scalar = minimal_schema() |> Schema.add_field("s", :string, index: [type: type])
+        assert {:error, %Zvex.Error.Invalid.Argument{}} = Schema.validate(scalar)
+      end
+    end
+
     test "rejects negative max_doc_count_per_segment" do
       schema = minimal_schema() |> Schema.max_doc_count_per_segment(-1)
       assert {:error, %Zvex.Error.Invalid.Argument{}} = Schema.validate(schema)
@@ -292,6 +305,11 @@ defmodule Zvex.Collection.SchemaTest do
                filters: ["lowercase"],
                extra_params: ~s({"ngram_min":2})
              }
+    end
+
+    test "from_opts keeps new options" do
+      assert %IndexParams{type: :vamana, max_degree: 32, alpha: 1.5} =
+               IndexParams.from_opts(type: :vamana, max_degree: 32, alpha: 1.5)
     end
   end
 end

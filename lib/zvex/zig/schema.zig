@@ -67,6 +67,9 @@ fn apply_index_options(params: *zvec.zvec_index_params_t, idx_type: zvec.zvec_in
     return switch (idx_type) {
         zvec.ZVEC_INDEX_TYPE_HNSW => apply_hnsw(params, index_map),
         zvec.ZVEC_INDEX_TYPE_IVF => apply_ivf(params, index_map),
+        zvec.ZVEC_INDEX_TYPE_IVF_RABITQ => apply_ivf_rabitq(params, index_map),
+        zvec.ZVEC_INDEX_TYPE_VAMANA => apply_vamana(params, index_map),
+        zvec.ZVEC_INDEX_TYPE_DISKANN => apply_diskann(params, index_map),
         zvec.ZVEC_INDEX_TYPE_INVERT => apply_invert(params, index_map),
         zvec.ZVEC_INDEX_TYPE_FTS => set_fts_params(params, index_map),
         else => null,
@@ -111,6 +114,92 @@ fn apply_ivf(params: *zvec.zvec_index_params_t, index_map: beam.term) ?beam.term
     };
     zvec.zvec_clear_error();
     return common.check(zvec.zvec_index_params_set_ivf_params(params, n_list, n_iters, use_soar));
+}
+
+/// Overrides zvec's IVF_RABITQ build defaults with the optional `n_list`,
+/// `total_bits` and `sample_count` keys.
+fn apply_ivf_rabitq(params: *zvec.zvec_index_params_t, index_map: beam.term) ?beam.term {
+    var n_list: c_int = 0;
+    var total_bits: c_int = 0;
+    var sample_count: c_int = 0;
+    zvec.zvec_clear_error();
+    if (common.check(zvec.zvec_index_params_get_ivf_rabitq_params(params, &n_list, &total_bits, &sample_count))) |err| return err;
+
+    n_list = switch (common.opt(c_int, index_map, "n_list", n_list)) {
+        .ok => |v| v,
+        .err => |err| return err,
+    };
+    total_bits = switch (common.opt(c_int, index_map, "total_bits", total_bits)) {
+        .ok => |v| v,
+        .err => |err| return err,
+    };
+    sample_count = switch (common.opt(c_int, index_map, "sample_count", sample_count)) {
+        .ok => |v| v,
+        .err => |err| return err,
+    };
+    zvec.zvec_clear_error();
+    return common.check(zvec.zvec_index_params_set_ivf_rabitq_params(params, n_list, total_bits, sample_count));
+}
+
+/// Overrides zvec's Vamana build defaults with the optional `max_degree`,
+/// `search_list_size`, `alpha`, `saturate_graph`, `use_contiguous_memory`
+/// and `two_pass_build` keys.
+fn apply_vamana(params: *zvec.zvec_index_params_t, index_map: beam.term) ?beam.term {
+    var max_degree: c_int = 0;
+    var search_list_size: c_int = 0;
+    var alpha: f32 = 0;
+    var saturate_graph: bool = false;
+    var use_contiguous_memory: bool = false;
+    zvec.zvec_clear_error();
+    if (common.check(zvec.zvec_index_params_get_vamana_params(params, &max_degree, &search_list_size, &alpha, &saturate_graph, &use_contiguous_memory))) |err| return err;
+
+    max_degree = switch (common.opt(c_int, index_map, "max_degree", max_degree)) {
+        .ok => |v| v,
+        .err => |err| return err,
+    };
+    search_list_size = switch (common.opt(c_int, index_map, "search_list_size", search_list_size)) {
+        .ok => |v| v,
+        .err => |err| return err,
+    };
+    alpha = switch (common.opt(f32, index_map, "alpha", alpha)) {
+        .ok => |v| v,
+        .err => |err| return err,
+    };
+    saturate_graph = switch (common.opt(bool, index_map, "saturate_graph", saturate_graph)) {
+        .ok => |v| v,
+        .err => |err| return err,
+    };
+    use_contiguous_memory = switch (common.opt(bool, index_map, "use_contiguous_memory", use_contiguous_memory)) {
+        .ok => |v| v,
+        .err => |err| return err,
+    };
+    const two_pass_build = switch (common.opt(bool, index_map, "two_pass_build", zvec.zvec_index_params_get_vamana_two_pass_build(params))) {
+        .ok => |v| v,
+        .err => |err| return err,
+    };
+    zvec.zvec_clear_error();
+    if (common.check(zvec.zvec_index_params_set_vamana_params(params, max_degree, search_list_size, alpha, saturate_graph, use_contiguous_memory))) |err| return err;
+    zvec.zvec_clear_error();
+    return common.check(zvec.zvec_index_params_set_vamana_two_pass_build(params, two_pass_build));
+}
+
+/// Overrides zvec's DiskANN build defaults with the optional `max_degree`,
+/// `list_size` and `pq_chunk_num` keys.
+fn apply_diskann(params: *zvec.zvec_index_params_t, index_map: beam.term) ?beam.term {
+    const max_degree = switch (common.opt(c_int, index_map, "max_degree", zvec.zvec_index_params_get_diskann_max_degree(params))) {
+        .ok => |v| v,
+        .err => |err| return err,
+    };
+    const list_size = switch (common.opt(c_int, index_map, "list_size", zvec.zvec_index_params_get_diskann_list_size(params))) {
+        .ok => |v| v,
+        .err => |err| return err,
+    };
+    const pq_chunk_num = switch (common.opt(c_int, index_map, "pq_chunk_num", zvec.zvec_index_params_get_diskann_pq_chunk_num(params))) {
+        .ok => |v| v,
+        .err => |err| return err,
+    };
+    zvec.zvec_clear_error();
+    return common.check(zvec.zvec_index_params_set_diskann_params(params, max_degree, list_size, pq_chunk_num));
 }
 
 /// Applies the optional `enable_range_opt` and `enable_wildcard` keys. Both
@@ -210,6 +299,15 @@ fn cstr_slice(ptr: [*c]const u8) []const u8 {
     return std.mem.span(@as([*:0]const u8, @ptrCast(ptr)));
 }
 
+/// Widens a stored f32 option to the f64 of its shortest round-trip decimal,
+/// so zvec's 1.2f reads back as 1.2 instead of 1.2000000476837158. `{e}`
+/// output of any f32 fits in 32 bytes and always parses back.
+fn shortest_f64(x: f32) f64 {
+    var buf: [32]u8 = undefined;
+    const s = std.fmt.bufPrint(&buf, "{e}", .{x}) catch unreachable;
+    return std.fmt.parseFloat(f64, s) catch unreachable;
+}
+
 /// Builds the `:index` map of a schema field from its index params. Vector
 /// types carry `:metric` and `:quantize` plus their build options; scalar
 /// types carry only their own options.
@@ -250,6 +348,52 @@ fn index_to_term(idx_type: zvec.zvec_index_type_t, idx_params: ?*const zvec.zvec
             .n_list = n_list,
             .n_iters = n_iters,
             .use_soar = use_soar,
+        }, .{});
+    }
+
+    if (idx_type == zvec.ZVEC_INDEX_TYPE_IVF_RABITQ) {
+        var n_list: c_int = 0;
+        var total_bits: c_int = 0;
+        var sample_count: c_int = 0;
+        _ = zvec.zvec_index_params_get_ivf_rabitq_params(idx_params, &n_list, &total_bits, &sample_count);
+        return beam.make(.{
+            .type = type_atom,
+            .metric = metric_atom,
+            .quantize = quantize_atom,
+            .n_list = n_list,
+            .total_bits = total_bits,
+            .sample_count = sample_count,
+        }, .{});
+    }
+
+    if (idx_type == zvec.ZVEC_INDEX_TYPE_VAMANA) {
+        var max_degree: c_int = 0;
+        var search_list_size: c_int = 0;
+        var alpha: f32 = 0;
+        var saturate_graph: bool = false;
+        var use_contiguous_memory: bool = false;
+        _ = zvec.zvec_index_params_get_vamana_params(idx_params, &max_degree, &search_list_size, &alpha, &saturate_graph, &use_contiguous_memory);
+        return beam.make(.{
+            .type = type_atom,
+            .metric = metric_atom,
+            .quantize = quantize_atom,
+            .max_degree = max_degree,
+            .search_list_size = search_list_size,
+            .alpha = shortest_f64(alpha),
+            .saturate_graph = saturate_graph,
+            .use_contiguous_memory = use_contiguous_memory,
+            .two_pass_build = zvec.zvec_index_params_get_vamana_two_pass_build(idx_params),
+        }, .{});
+    }
+
+    if (idx_type == zvec.ZVEC_INDEX_TYPE_DISKANN) {
+        return beam.make(.{
+            .type = type_atom,
+            .metric = metric_atom,
+            .quantize = quantize_atom,
+            .max_degree = @as(c_int, zvec.zvec_index_params_get_diskann_max_degree(idx_params)),
+            .list_size = @as(c_int, zvec.zvec_index_params_get_diskann_list_size(idx_params)),
+            .pq_chunk_num = @as(c_int, zvec.zvec_index_params_get_diskann_pq_chunk_num(idx_params)),
         }, .{});
     }
 

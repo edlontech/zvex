@@ -41,6 +41,9 @@ defmodule Zvex.Types do
     hnsw: "HNSW",
     ivf: "IVF",
     flat: "FLAT",
+    ivf_rabitq: "IVF_RABITQ",
+    vamana: "VAMANA",
+    diskann: "DISKANN",
     invert: "INVERT",
     fts: "FTS"
   }
@@ -86,7 +89,7 @@ defmodule Zvex.Types do
           | :array_bool
           | :array_binary
 
-  @type index_type :: :hnsw | :ivf | :flat | :invert | :fts
+  @type index_type :: :hnsw | :ivf | :flat | :ivf_rabitq | :vamana | :diskann | :invert | :fts
 
   @type metric_type :: :l2 | :ip | :cosine | :mipsl2
 

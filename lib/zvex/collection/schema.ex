@@ -64,7 +64,7 @@ defmodule Zvex.Collection.Schema do
 
   @all_types @vector_types ++ @scalar_types
 
-  @vector_index_types ~w(hnsw ivf flat)a
+  @vector_index_types ~w(hnsw ivf flat ivf_rabitq vamana diskann)a
   @scalar_index_types ~w(invert fts)a
 
   @doc "Creates a new empty schema with the given collection `name`."

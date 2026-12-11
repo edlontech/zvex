@@ -746,20 +746,9 @@ defmodule Zvex.Collection do
               nil
 
             idx_map when is_map(idx_map) ->
-              %IndexParams{
-                type: Map.get(idx_map, :type),
-                metric: Map.get(idx_map, :metric),
-                quantize: Map.get(idx_map, :quantize),
-                m: Map.get(idx_map, :m),
-                ef_construction: Map.get(idx_map, :ef_construction),
-                n_list: Map.get(idx_map, :n_list),
-                n_iters: Map.get(idx_map, :n_iters),
-                use_soar: Map.get(idx_map, :use_soar),
-                enable_range_opt: Map.get(idx_map, :enable_range_opt),
-                enable_wildcard: Map.get(idx_map, :enable_wildcard),
-                tokenizer: Map.get(idx_map, :tokenizer),
-                filters: Map.get(idx_map, :filters),
-                extra_params: decode_extra_params(Map.get(idx_map, :extra_params))
+              %{
+                struct(IndexParams, idx_map)
+                | extra_params: decode_extra_params(Map.get(idx_map, :extra_params))
               }
           end
 
