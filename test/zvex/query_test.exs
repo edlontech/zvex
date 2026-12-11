@@ -97,6 +97,15 @@ defmodule Zvex.QueryTest do
     end
   end
 
+  describe "ivf_rabitq/2, vamana/2, diskann/2" do
+    test "store params tuples" do
+      q = Query.new()
+      assert Query.ivf_rabitq(q, nprobe: 4).params == {:ivf_rabitq, [nprobe: 4]}
+      assert Query.vamana(q, ef_search: 64).params == {:vamana, [ef_search: 64]}
+      assert Query.diskann(q).params == {:diskann, []}
+    end
+  end
+
   describe "execute/2 validation" do
     test "returns error when field is not set" do
       vec = Vector.from_list([1.0, 2.0], :fp32)

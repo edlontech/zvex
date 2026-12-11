@@ -81,7 +81,15 @@ pub fn collection_query(resource_term: beam.term, query_map: beam.term) beam.ter
         return err;
     }
 
-    if (apply_params(query, zvec.zvec_vector_query_set_hnsw_params, zvec.zvec_vector_query_set_ivf_params, zvec.zvec_vector_query_set_flat_params, zvec.zvec_vector_query_set_fts_params, query_map)) |err| {
+    if (apply_params(query, .{
+        .hnsw = zvec.zvec_vector_query_set_hnsw_params,
+        .ivf = zvec.zvec_vector_query_set_ivf_params,
+        .flat = zvec.zvec_vector_query_set_flat_params,
+        .fts = zvec.zvec_vector_query_set_fts_params,
+        .ivf_rabitq = zvec.zvec_vector_query_set_ivf_rabitq_params,
+        .vamana = zvec.zvec_vector_query_set_vamana_params,
+        .diskann = zvec.zvec_vector_query_set_diskann_params,
+    }, query_map)) |err| {
         zvec.zvec_vector_query_destroy(query);
         return err;
     }
@@ -175,7 +183,15 @@ pub fn collection_group_by_query(resource_term: beam.term, query_map: beam.term)
     if (apply_filter(q, zvec.zvec_group_by_vector_query_set_filter, query_map)) |err| return err;
     if (apply_output_fields(q, zvec.zvec_group_by_vector_query_set_output_fields, query_map)) |err| return err;
     if (apply_bool(q, zvec.zvec_group_by_vector_query_set_include_vector, query_map, "include_vector")) |err| return err;
-    if (apply_params(q, zvec.zvec_group_by_vector_query_set_hnsw_params, null, zvec.zvec_group_by_vector_query_set_flat_params, null, query_map)) |err| return err;
+    if (apply_params(q, .{
+        .hnsw = zvec.zvec_group_by_vector_query_set_hnsw_params,
+        .ivf = null,
+        .flat = zvec.zvec_group_by_vector_query_set_flat_params,
+        .fts = null,
+        .ivf_rabitq = zvec.zvec_group_by_vector_query_set_ivf_rabitq_params,
+        .vamana = null,
+        .diskann = null,
+    }, query_map)) |err| return err;
 
     zvec.zvec_clear_error();
     var groups: [*c]zvec.zvec_group_result_t = null;
@@ -261,7 +277,15 @@ fn add_sub_query(mq: *zvec.zvec_multi_query_t, sub_map: beam.term) ?beam.term {
         }
     }
 
-    if (apply_params(sub, zvec.zvec_sub_query_set_hnsw_params, zvec.zvec_sub_query_set_ivf_params, zvec.zvec_sub_query_set_flat_params, zvec.zvec_sub_query_set_fts_params, sub_map)) |err| return err;
+    if (apply_params(sub, .{
+        .hnsw = zvec.zvec_sub_query_set_hnsw_params,
+        .ivf = zvec.zvec_sub_query_set_ivf_params,
+        .flat = zvec.zvec_sub_query_set_flat_params,
+        .fts = zvec.zvec_sub_query_set_fts_params,
+        .ivf_rabitq = zvec.zvec_sub_query_set_ivf_rabitq_params,
+        .vamana = zvec.zvec_sub_query_set_vamana_params,
+        .diskann = zvec.zvec_sub_query_set_diskann_params,
+    }, sub_map)) |err| return err;
 
     zvec.zvec_clear_error();
     return check(zvec.zvec_multi_query_add_sub_query(mq, sub));
@@ -422,11 +446,12 @@ fn apply_fts(target: anytype, comptime set_fts: anytype, map: beam.term) ?beam.t
     return check(set_fts(target, fts));
 }
 
-/// Applies the optional `"params"` tuple (`{:hnsw | :ivf | :flat | :fts, map}`)
-/// of `map` to `target`. The setters take ownership of the params on success;
-/// on failure the params are freed here. Pass `null` as `set_ivf` or `set_fts`
-/// to reject those params with an invalid-argument error.
-fn apply_params(target: anytype, comptime set_hnsw: anytype, comptime set_ivf: anytype, comptime set_flat: anytype, comptime set_fts: anytype, map: beam.term) ?beam.term {
+/// Applies the optional `"params"` tuple (`{type, map}`) of `map` to `target`.
+/// `set` has one field per params type (`hnsw`, `ivf`, `flat`, `fts`,
+/// `ivf_rabitq`, `vamana`, `diskann`) holding its setter, or `null` to reject
+/// that type with an invalid-argument error. The setters take ownership of the
+/// params on success; on any failure the params are freed here.
+fn apply_params(target: anytype, comptime set: anytype, map: beam.term) ?beam.term {
     const params_term = common.get_map_value(map, "params") orelse return null;
     if (common.atom_eql(params_term, "nil")) return null;
 
@@ -434,98 +459,178 @@ fn apply_params(target: anytype, comptime set_hnsw: anytype, comptime set_ivf: a
     var tuple_ptr: [*c]const e.ErlNifTerm = undefined;
     if (e.enif_get_tuple(beam.context.env, params_term.v, &arity, &tuple_ptr) != 1 or arity != 2) return invalid_arg("invalid params");
     const type_term = beam.term{ .v = tuple_ptr[0] };
-    const opts_map = beam.term{ .v = tuple_ptr[1] };
+    const opts = beam.term{ .v = tuple_ptr[1] };
 
-    if (common.atom_eql(type_term, "hnsw")) {
-        // 300 is zvec's kDefaultHnswEfSearch; an optimized HNSW index rejects ef 0.
-        const ef: c_int = if (common.get_map_value(opts_map, "ef")) |t| (common.get_int_from_term(c_int, t) orelse 300) else 300;
-        const radius: f32 = if (common.get_map_value(opts_map, "radius")) |t| (common.get_float_from_term(t) orelse 0.0) else 0.0;
-        const linear: bool = if (common.get_map_value(opts_map, "is_linear")) |t| common.atom_eql(t, "true") else false;
-        const refiner: bool = if (common.get_map_value(opts_map, "use_refiner")) |t| common.atom_eql(t, "true") else false;
-        const hnsw = zvec.zvec_query_params_hnsw_create(ef, radius, linear, refiner) orelse
-            return alloc_error("failed to allocate hnsw params");
-        zvec.zvec_clear_error();
-        const rc = set_hnsw(target, hnsw);
-        if (rc != zvec.ZVEC_OK) {
-            zvec.zvec_query_params_hnsw_destroy(hnsw);
-            return common.make_error_result(rc);
+    inline for (.{ "hnsw", "ivf", "flat", "fts", "ivf_rabitq", "vamana", "diskann" }) |name| {
+        if (common.atom_eql(type_term, name)) {
+            const setter = @field(set, name);
+            return if (@TypeOf(setter) == @TypeOf(null))
+                invalid_arg(name ++ " params are not supported for this query")
+            else
+                @field(params_builders, name)(target, setter, opts);
         }
-    } else if (common.atom_eql(type_term, "ivf")) {
-        if (@TypeOf(set_ivf) == @TypeOf(null)) {
-            return invalid_arg("ivf params are not supported for this query");
-        } else {
-            const ivf_nprobe: c_int = if (common.get_map_value(opts_map, "nprobe")) |t| (common.get_int_from_term(c_int, t) orelse 0) else 0;
-            const ivf_refiner: bool = if (common.get_map_value(opts_map, "use_refiner")) |t| common.atom_eql(t, "true") else false;
-            const ivf_scale: f32 = if (common.get_map_value(opts_map, "scale_factor")) |t| (common.get_float_from_term(t) orelse 1.0) else 1.0;
-            const ivf = zvec.zvec_query_params_ivf_create(ivf_nprobe, ivf_refiner, ivf_scale) orelse
-                return alloc_error("failed to allocate ivf params");
-            if (common.get_map_value(opts_map, "radius")) |r_term| {
-                if (common.get_float_from_term(r_term)) |r| {
-                    zvec.zvec_clear_error();
-                    const rc = zvec.zvec_query_params_ivf_set_radius(ivf, r);
-                    if (rc != zvec.ZVEC_OK) {
-                        zvec.zvec_query_params_ivf_destroy(ivf);
-                        return common.make_error_result(rc);
-                    }
-                }
-            }
-            if (common.get_map_value(opts_map, "is_linear")) |il_term| {
-                zvec.zvec_clear_error();
-                const rc = zvec.zvec_query_params_ivf_set_is_linear(ivf, common.atom_eql(il_term, "true"));
-                if (rc != zvec.ZVEC_OK) {
-                    zvec.zvec_query_params_ivf_destroy(ivf);
-                    return common.make_error_result(rc);
-                }
-            }
-            zvec.zvec_clear_error();
-            const rc = set_ivf(target, ivf);
-            if (rc != zvec.ZVEC_OK) {
-                zvec.zvec_query_params_ivf_destroy(ivf);
-                return common.make_error_result(rc);
-            }
-        }
-    } else if (common.atom_eql(type_term, "flat")) {
-        const refiner: bool = if (common.get_map_value(opts_map, "use_refiner")) |t| common.atom_eql(t, "true") else false;
-        // 10.0 is zvec's kDefaultFlatRefineScaleFactor.
-        const scale: f32 = if (common.get_map_value(opts_map, "scale_factor")) |t| (common.get_float_from_term(t) orelse 10.0) else 10.0;
-        const flat = zvec.zvec_query_params_flat_create(refiner, scale) orelse
-            return alloc_error("failed to allocate flat params");
-        if (common.get_map_value(opts_map, "radius")) |r_term| {
-            if (common.get_float_from_term(r_term)) |r| {
-                zvec.zvec_clear_error();
-                const rc = zvec.zvec_query_params_flat_set_radius(flat, r);
-                if (rc != zvec.ZVEC_OK) {
-                    zvec.zvec_query_params_flat_destroy(flat);
-                    return common.make_error_result(rc);
-                }
-            }
-        }
-        zvec.zvec_clear_error();
-        const rc = set_flat(target, flat);
-        if (rc != zvec.ZVEC_OK) {
-            zvec.zvec_query_params_flat_destroy(flat);
-            return common.make_error_result(rc);
-        }
-    } else if (common.atom_eql(type_term, "fts")) {
-        if (@TypeOf(set_fts) == @TypeOf(null)) {
-            return invalid_arg("fts params are not supported for this query");
-        } else {
-            var op: ?[*:0]const u8 = null;
-            if (common.get_map_value(opts_map, "default_operator")) |t| {
-                op = if (common.atom_eql(t, "and")) "and" else if (common.atom_eql(t, "or")) "or" else return invalid_arg("default_operator must be :and or :or");
-            }
-            const fts_params = zvec.zvec_query_params_fts_create(op) orelse return alloc_error("failed to allocate fts params");
-            zvec.zvec_clear_error();
-            const rc = set_fts(target, fts_params);
-            if (rc != zvec.ZVEC_OK) {
-                zvec.zvec_query_params_fts_destroy(fts_params);
-                return common.make_error_result(rc);
-            }
-        }
-    } else {
-        return invalid_arg("invalid params");
     }
-    return null;
+    return invalid_arg("invalid params");
+}
+
+/// One builder per params type for `apply_params`: reads the options from
+/// `opts`, creates the params and hands them to `target` via `setter`.
+const params_builders = struct {
+    fn hnsw(target: anytype, comptime setter: anytype, opts: beam.term) ?beam.term {
+        // 300 is zvec's kDefaultHnswEfSearch; an optimized HNSW index rejects ef 0.
+        const ef = switch (common.opt(c_int, opts, "ef", 300)) {
+            .ok => |v| v,
+            .err => |err| return err,
+        };
+        const radius = switch (common.opt(f32, opts, "radius", 0.0)) {
+            .ok => |v| v,
+            .err => |err| return err,
+        };
+        const linear = switch (common.opt(bool, opts, "is_linear", false)) {
+            .ok => |v| v,
+            .err => |err| return err,
+        };
+        const refiner = switch (common.opt(bool, opts, "use_refiner", false)) {
+            .ok => |v| v,
+            .err => |err| return err,
+        };
+        const p = zvec.zvec_query_params_hnsw_create(ef, radius, linear, refiner) orelse
+            return alloc_error("failed to allocate hnsw params");
+        return hand_over(target, setter, p, zvec.zvec_query_params_hnsw_destroy, null);
+    }
+
+    fn ivf(target: anytype, comptime setter: anytype, opts: beam.term) ?beam.term {
+        const nprobe = switch (common.opt(c_int, opts, "nprobe", 0)) {
+            .ok => |v| v,
+            .err => |err| return err,
+        };
+        const refiner = switch (common.opt(bool, opts, "use_refiner", false)) {
+            .ok => |v| v,
+            .err => |err| return err,
+        };
+        const scale = switch (common.opt(f32, opts, "scale_factor", 1.0)) {
+            .ok => |v| v,
+            .err => |err| return err,
+        };
+        const p = zvec.zvec_query_params_ivf_create(nprobe, refiner, scale) orelse
+            return alloc_error("failed to allocate ivf params");
+        const err = set_opt(f32, p, zvec.zvec_query_params_ivf_set_radius, opts, "radius") orelse
+            set_opt(bool, p, zvec.zvec_query_params_ivf_set_is_linear, opts, "is_linear");
+        return hand_over(target, setter, p, zvec.zvec_query_params_ivf_destroy, err);
+    }
+
+    fn flat(target: anytype, comptime setter: anytype, opts: beam.term) ?beam.term {
+        const refiner = switch (common.opt(bool, opts, "use_refiner", false)) {
+            .ok => |v| v,
+            .err => |err| return err,
+        };
+        // 10.0 is zvec's kDefaultFlatRefineScaleFactor.
+        const scale = switch (common.opt(f32, opts, "scale_factor", 10.0)) {
+            .ok => |v| v,
+            .err => |err| return err,
+        };
+        const p = zvec.zvec_query_params_flat_create(refiner, scale) orelse
+            return alloc_error("failed to allocate flat params");
+        const err = set_opt(f32, p, zvec.zvec_query_params_flat_set_radius, opts, "radius");
+        return hand_over(target, setter, p, zvec.zvec_query_params_flat_destroy, err);
+    }
+
+    fn fts(target: anytype, comptime setter: anytype, opts: beam.term) ?beam.term {
+        var op: ?[*:0]const u8 = null;
+        if (common.get_map_value(opts, "default_operator")) |t| {
+            op = if (common.atom_eql(t, "and")) "and" else if (common.atom_eql(t, "or")) "or" else return invalid_arg("default_operator must be :and or :or");
+        }
+        const p = zvec.zvec_query_params_fts_create(op) orelse return alloc_error("failed to allocate fts params");
+        return hand_over(target, setter, p, zvec.zvec_query_params_fts_destroy, null);
+    }
+
+    fn ivf_rabitq(target: anytype, comptime setter: anytype, opts: beam.term) ?beam.term {
+        // 10 is zvec's kDefaultIvfRabitqNumProbes; an optimized IVF_RABITQ index rejects nprobe 0.
+        const nprobe = switch (common.opt(c_int, opts, "nprobe", 10)) {
+            .ok => |v| v,
+            .err => |err| return err,
+        };
+        // 0.0 and false are zvec's kDefaultQueryRadius and kDefaultQueryIsLinear.
+        const radius = switch (common.opt(f32, opts, "radius", 0.0)) {
+            .ok => |v| v,
+            .err => |err| return err,
+        };
+        const linear = switch (common.opt(bool, opts, "is_linear", false)) {
+            .ok => |v| v,
+            .err => |err| return err,
+        };
+        const refiner = switch (common.opt(bool, opts, "use_refiner", false)) {
+            .ok => |v| v,
+            .err => |err| return err,
+        };
+        const p = zvec.zvec_query_params_ivf_rabitq_create(nprobe, radius, linear, refiner) orelse
+            return alloc_error("failed to allocate ivf_rabitq params");
+        // Without the option zvec keeps kDefaultIvfRabitqRefineScaleFactor (10.0).
+        const err = set_opt(f32, p, zvec.zvec_query_params_ivf_rabitq_set_scale_factor, opts, "scale_factor");
+        return hand_over(target, setter, p, zvec.zvec_query_params_ivf_rabitq_destroy, err);
+    }
+
+    fn vamana(target: anytype, comptime setter: anytype, opts: beam.term) ?beam.term {
+        // 200 is zvec's kDefaultVamanaEfSearch; an optimized Vamana index rejects ef_search 0.
+        const ef_search = switch (common.opt(c_int, opts, "ef_search", 200)) {
+            .ok => |v| v,
+            .err => |err| return err,
+        };
+        // 0.0 and false are zvec's kDefaultQueryRadius and kDefaultQueryIsLinear.
+        const radius = switch (common.opt(f32, opts, "radius", 0.0)) {
+            .ok => |v| v,
+            .err => |err| return err,
+        };
+        const linear = switch (common.opt(bool, opts, "is_linear", false)) {
+            .ok => |v| v,
+            .err => |err| return err,
+        };
+        const refiner = switch (common.opt(bool, opts, "use_refiner", false)) {
+            .ok => |v| v,
+            .err => |err| return err,
+        };
+        const p = zvec.zvec_query_params_vamana_create(ef_search, radius, linear, refiner) orelse
+            return alloc_error("failed to allocate vamana params");
+        return hand_over(target, setter, p, zvec.zvec_query_params_vamana_destroy, null);
+    }
+
+    fn diskann(target: anytype, comptime setter: anytype, opts: beam.term) ?beam.term {
+        // 300 is zvec's kDefaultDiskAnnSearchListSize.
+        const list_size = switch (common.opt(c_int, opts, "list_size", 300)) {
+            .ok => |v| v,
+            .err => |err| return err,
+        };
+        const p = zvec.zvec_query_params_diskann_create(list_size) orelse
+            return alloc_error("failed to allocate diskann params");
+        const err = set_opt(f32, p, zvec.zvec_query_params_diskann_set_radius, opts, "radius") orelse
+            set_opt(bool, p, zvec.zvec_query_params_diskann_set_is_linear, opts, "is_linear") orelse
+            set_opt(bool, p, zvec.zvec_query_params_diskann_set_is_using_refiner, opts, "use_refiner");
+        return hand_over(target, setter, p, zvec.zvec_query_params_diskann_destroy, err);
+    }
+};
+
+/// Hands `params` to `target` via `setter` unless an optional setter already
+/// failed with `err`. On any failure `params` is freed via `destroy` and the
+/// error returned.
+fn hand_over(target: anytype, comptime setter: anytype, params: anytype, comptime destroy: anytype, err: ?beam.term) ?beam.term {
+    const result = err orelse blk: {
+        zvec.zvec_clear_error();
+        break :blk check(setter(target, params));
+    };
+    if (result != null) destroy(params);
+    return result;
+}
+
+/// Applies the optional `key` of `opts`, read as `T`, to `params` via
+/// `setter`. Absent keeps the params' value; a wrong type is rejected.
+fn set_opt(comptime T: type, params: anytype, comptime setter: anytype, opts: beam.term, comptime key: []const u8) ?beam.term {
+    if (common.get_map_value(opts, key) == null) return null;
+    const value = switch (common.opt(T, opts, key, undefined)) {
+        .ok => |v| v,
+        .err => |err| return err,
+    };
+    zvec.zvec_clear_error();
+    return check(setter(params, value));
 }
 
 /// Applies the optional boolean `key` of `map` to `target` via `setter`.

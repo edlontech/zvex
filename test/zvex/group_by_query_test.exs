@@ -76,6 +76,10 @@ defmodule Zvex.GroupByQueryTest do
       assert query() |> GroupByQuery.hnsw(ef: 50) |> GroupByQuery.flat() |> Map.get(:params) ==
                {:flat, []}
     end
+
+    test "ivf_rabitq stores params tuple" do
+      assert GroupByQuery.ivf_rabitq(query(), nprobe: 4).params == {:ivf_rabitq, [nprobe: 4]}
+    end
   end
 
   describe "to_native_map/1" do

@@ -6,6 +6,9 @@ defmodule Zvex.IndexTypesIntegrationTest do
   alias Zvex.Collection
   alias Zvex.Collection.Schema
   alias Zvex.Document
+  alias Zvex.GroupByQuery
+  alias Zvex.MultiQuery
+  alias Zvex.MultiQuery.SubQuery
   alias Zvex.Query
   alias Zvex.Vector
 
@@ -58,18 +61,30 @@ defmodule Zvex.IndexTypesIntegrationTest do
 
   # Creates a collection from `schema(index_opts)` with `opts` passed to
   # `Collection.create/3`, inserts @doc_count docs in groups "g0".."g2",
-  # then flushes and optimizes it.
+  # then flushes and optimizes it. `w_index: index_opts` in `opts` adds a
+  # second vector field "w" with that index.
   defp create_seeded(dir, name, index_opts, opts \\ []) do
-    {:ok, coll} = Collection.create(Path.join(dir, name), schema(index_opts), opts)
+    {w_index, opts} = Keyword.pop(opts, :w_index)
+    schema = schema(index_opts)
+
+    schema =
+      if w_index,
+        do: Schema.add_field(schema, "w", :vector_fp32, dimension: @dimension, index: w_index),
+        else: schema
+
+    {:ok, coll} = Collection.create(Path.join(dir, name), schema, opts)
     on_exit(fn -> Collection.drop(coll) end)
 
     docs =
       for i <- 0..(@doc_count - 1) do
-        Document.new()
-        |> Document.put_pk("#{i}")
-        |> Document.put("id", "#{i}")
-        |> Document.put("grp", "g#{rem(i, 3)}")
-        |> Document.put("v", Vector.from_list(vector(i), :fp32))
+        doc =
+          Document.new()
+          |> Document.put_pk("#{i}")
+          |> Document.put("id", "#{i}")
+          |> Document.put("grp", "g#{rem(i, 3)}")
+          |> Document.put("v", Vector.from_list(vector(i), :fp32))
+
+        if w_index, do: Document.put(doc, "w", Vector.from_list(vector(i + 1), :fp32)), else: doc
       end
 
     assert {:ok, %{success: @doc_count}} = Collection.insert(coll, docs)
@@ -90,6 +105,18 @@ defmodule Zvex.IndexTypesIntegrationTest do
     |> Query.top_k(@top_k)
     |> Query.execute(coll)
   end
+
+  defp query(coll, params_fun) do
+    Query.new()
+    |> Query.field("v")
+    |> Query.vector(vector(7))
+    |> Query.top_k(@top_k)
+    |> params_fun.()
+    |> Query.execute(coll)
+  end
+
+  defp seeded(dir, type),
+    do: create_seeded(dir, "#{type}", [type: type, metric: :l2] ++ @options[type])
 
   for {type, options} <- @options do
     test "#{type} round-trips and queries", %{test_dir: dir} do
@@ -205,6 +232,85 @@ defmodule Zvex.IndexTypesIntegrationTest do
       {:ok, coll} = Collection.create(Path.join(dir, "c"), schema(type: :ivf_rabitq, metric: :l2))
 
       assert %{type: :ivf_rabitq, quantize: :rabitq, enable_rotate: nil} = field_index(coll)
+    end
+  end
+
+  describe "query params" do
+    test "ivf_rabitq params query", %{test_dir: dir} do
+      coll = seeded(dir, :ivf_rabitq)
+
+      assert {:ok, results} = query(coll, &Query.ivf_rabitq(&1, nprobe: 4, scale_factor: 5.0))
+      assert length(results) == @top_k
+
+      assert {:ok, [_ | _]} =
+               GroupByQuery.new("v", vector(7), by: "grp")
+               |> GroupByQuery.ivf_rabitq(nprobe: 4)
+               |> GroupByQuery.execute(coll)
+    end
+
+    test "vamana params query", %{test_dir: dir} do
+      coll = seeded(dir, :vamana)
+
+      assert {:ok, results} = query(coll, &Query.vamana(&1, ef_search: 64))
+      assert length(results) == @top_k
+      assert {:ok, [_ | _]} = query(coll, &Query.vamana/1)
+    end
+
+    test "diskann params query", %{test_dir: dir} do
+      coll = seeded(dir, :diskann)
+
+      assert {:ok, results} = query(coll, &Query.diskann(&1, list_size: 100, radius: 0.0))
+      assert length(results) == @top_k
+      assert {:ok, [_ | _]} = query(coll, &Query.diskann/1)
+    end
+
+    test "sub-query params on new types", %{test_dir: dir} do
+      index_opts = [type: :vamana, metric: :l2] ++ @options[:vamana]
+      coll = create_seeded(dir, "c", index_opts, w_index: index_opts)
+
+      assert {:ok, [_ | _]} =
+               MultiQuery.new()
+               |> MultiQuery.add(SubQuery.new("v", vector(7)) |> SubQuery.vamana(ef_search: 64))
+               |> MultiQuery.add(SubQuery.new("w", vector(8)) |> SubQuery.vamana())
+               |> MultiQuery.execute(coll)
+    end
+
+    test "integer scale_factor accepted", %{test_dir: dir} do
+      coll = seeded(dir, :ivf_rabitq)
+
+      assert {:ok, [_ | _]} = query(coll, &Query.ivf_rabitq(&1, scale_factor: 5))
+    end
+
+    test "zero search params return errors", %{test_dir: dir} do
+      assert {:error, _} = query(seeded(dir, :vamana), &Query.vamana(&1, ef_search: 0))
+      assert {:error, _} = query(seeded(dir, :ivf_rabitq), &Query.ivf_rabitq(&1, nprobe: 0))
+    end
+
+    test "group-by without params on vamana returns an error", %{test_dir: dir} do
+      coll = seeded(dir, :vamana)
+
+      assert {:error, _} =
+               GroupByQuery.new("v", vector(7), by: "grp") |> GroupByQuery.execute(coll)
+    end
+
+    test "mismatched params type is rejected", %{test_dir: dir} do
+      coll = seeded(dir, :ivf_rabitq)
+
+      assert {:error, %Zvex.Error.Invalid.Argument{}} = query(coll, &Query.vamana/1)
+    end
+
+    test "wrong-type query option is rejected", %{test_dir: dir} do
+      hnsw = create_seeded(dir, "hnsw", type: :hnsw, metric: :l2)
+
+      assert {:error, %Zvex.Error.Invalid.Argument{message: msg}} =
+               query(hnsw, &Query.hnsw(&1, ef: "x"))
+
+      assert msg =~ "ef"
+
+      assert {:error, %Zvex.Error.Invalid.Argument{message: msg}} =
+               query(seeded(dir, :vamana), &Query.vamana(&1, ef_search: 1.5))
+
+      assert msg =~ "ef_search"
     end
   end
 end

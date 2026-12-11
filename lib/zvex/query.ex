@@ -62,6 +62,9 @@ defmodule Zvex.Query do
             | {:ivf, keyword()}
             | {:flat, keyword()}
             | {:fts, keyword()}
+            | {:ivf_rabitq, keyword()}
+            | {:vamana, keyword()}
+            | {:diskann, keyword()}
         }
 
   @doc "Creates a new query with default values (`top_k: 10`, no filter, no output fields)."
@@ -206,6 +209,48 @@ defmodule Zvex.Query do
   @spec flat(t(), keyword()) :: t()
   def flat(%__MODULE__{} = query, opts \\ []) do
     %{query | params: {:flat, opts}}
+  end
+
+  @doc """
+  Selects IVF-RaBitQ search params, only valid on a field with an `:ivf_rabitq` index.
+
+  ## Options
+
+  - `:nprobe` - clusters to probe, greater than 0 (default `10`).
+  - `:scale_factor` - refiner candidate expansion factor (default `10.0`).
+  - `:radius` (default `0.0`), `:is_linear` (default `false`), `:use_refiner` (default `false`).
+  """
+  @spec ivf_rabitq(t(), keyword()) :: t()
+  def ivf_rabitq(%__MODULE__{} = query, opts \\ []) do
+    %{query | params: {:ivf_rabitq, opts}}
+  end
+
+  @doc """
+  Selects Vamana search params, only valid on a field with a `:vamana` index.
+
+  ## Options
+
+  - `:ef_search` - search-time candidate list size, 1 to 2048 (default `200`).
+  - `:radius` (default `0.0`), `:is_linear` (default `false`).
+  - `:use_refiner` (default `false`) - requires a quantizer on the index.
+  """
+  @spec vamana(t(), keyword()) :: t()
+  def vamana(%__MODULE__{} = query, opts \\ []) do
+    %{query | params: {:vamana, opts}}
+  end
+
+  @doc """
+  Selects DiskANN search params, only valid on a field with a `:diskann` index.
+
+  ## Options
+
+  - `:list_size` - search frontier size (default `300`).
+  - `:radius` (default `0.0`), `:is_linear` (default `false`).
+  - `:use_refiner` (default `false`) - requires a quantizer on the index.
+  """
+  @spec diskann(t(), keyword()) :: t()
+  def diskann(%__MODULE__{} = query, opts \\ []) do
+    %{query | params: {:diskann, opts}}
   end
 
   @doc """

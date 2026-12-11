@@ -88,6 +88,15 @@ defmodule Zvex.MultiQuery.SubQueryTest do
     end
   end
 
+  describe "ivf_rabitq/2, vamana/2, diskann/2" do
+    test "store params tuples" do
+      sub = SubQuery.new("f", [1.0])
+      assert SubQuery.ivf_rabitq(sub, nprobe: 4).params == {:ivf_rabitq, [nprobe: 4]}
+      assert SubQuery.vamana(sub, ef_search: 64).params == {:vamana, [ef_search: 64]}
+      assert SubQuery.diskann(sub).params == {:diskann, []}
+    end
+  end
+
   describe "inspect" do
     test "inspect of a text sub-query shows the fts text" do
       assert inspect(SubQuery.match("content", "hello")) =~ ~s(fts: {:match, "hello"})

@@ -45,6 +45,9 @@ defmodule Zvex.MultiQuery.SubQuery do
             | {:ivf, keyword()}
             | {:flat, keyword()}
             | {:fts, keyword()}
+            | {:ivf_rabitq, keyword()}
+            | {:vamana, keyword()}
+            | {:diskann, keyword()}
         }
 
   @doc """
@@ -124,6 +127,39 @@ defmodule Zvex.MultiQuery.SubQuery do
   """
   @spec flat(t(), keyword()) :: t()
   def flat(%__MODULE__{} = sub, opts \\ []), do: %{sub | params: {:flat, opts}}
+
+  @doc """
+  Selects IVF-RaBitQ search params, only valid on a field with an `:ivf_rabitq` index.
+
+  ## Options
+
+  - `:nprobe` (clusters to probe, greater than 0, default `10`), `:scale_factor` (default `10.0`),
+    `:radius` (default `0.0`), `:is_linear` (default `false`), `:use_refiner` (default `false`).
+  """
+  @spec ivf_rabitq(t(), keyword()) :: t()
+  def ivf_rabitq(%__MODULE__{} = sub, opts \\ []), do: %{sub | params: {:ivf_rabitq, opts}}
+
+  @doc """
+  Selects Vamana search params, only valid on a field with a `:vamana` index.
+
+  ## Options
+
+  - `:ef_search` (search-time candidate list size, 1 to 2048, default `200`), `:radius`
+    (default `0.0`), `:is_linear` (default `false`), `:use_refiner` (default `false`).
+  """
+  @spec vamana(t(), keyword()) :: t()
+  def vamana(%__MODULE__{} = sub, opts \\ []), do: %{sub | params: {:vamana, opts}}
+
+  @doc """
+  Selects DiskANN search params, only valid on a field with a `:diskann` index.
+
+  ## Options
+
+  - `:list_size` (search frontier size, default `300`), `:radius` (default `0.0`),
+    `:is_linear` (default `false`), `:use_refiner` (default `false`).
+  """
+  @spec diskann(t(), keyword()) :: t()
+  def diskann(%__MODULE__{} = sub, opts \\ []), do: %{sub | params: {:diskann, opts}}
 
   defp to_query_vector(%Vector{type: :sparse_vector_fp32, data: data}) do
     <<nnz::unsigned-little-64, indices::binary-size(nnz * 4), values::binary-size(nnz * 4)>> =

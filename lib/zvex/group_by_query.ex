@@ -33,9 +33,10 @@ defmodule Zvex.GroupByQuery do
     is null are grouped under `""`, indistinguishable from an empty string.
   - `doc_id` in results is unspecified: the zvec C API cannot request it for
     group-by queries.
-  - Supported vector index types are HNSW and FLAT; zvec rejects group-by on
-    IVF indexes once the index is built (data not yet optimized into the
-    index is still searched). Only dense query vectors are supported.
+  - Supported vector index types are HNSW, FLAT and IVF_RABITQ; zvec rejects
+    group-by on IVF, Vamana and DiskANN indexes once the index is built (data
+    not yet optimized into the index is still searched). Only dense query
+    vectors are supported.
   """
 
   alias Zvex.GroupByQuery.Group
@@ -64,7 +65,7 @@ defmodule Zvex.GroupByQuery do
           filter: String.t() | nil,
           output_fields: [String.t()],
           include_vector: boolean(),
-          params: nil | {:hnsw, keyword()} | {:flat, keyword()}
+          params: nil | {:hnsw, keyword()} | {:flat, keyword()} | {:ivf_rabitq, keyword()}
         }
 
   @sparse_types [:sparse_vector_fp16, :sparse_vector_fp32]
@@ -138,11 +139,24 @@ defmodule Zvex.GroupByQuery do
   def flat(%__MODULE__{} = q, opts \\ []), do: %{q | params: {:flat, opts}}
 
   @doc """
+  Selects IVF-RaBitQ search params, only valid on a field with an `:ivf_rabitq` index.
+
+  ## Options
+
+  - `:nprobe` (clusters to probe, greater than 0, default `10`), `:scale_factor` (default `10.0`),
+    `:radius` (default `0.0`), `:is_linear` (default `false`), `:use_refiner` (default `false`).
+
+  zvec rejects `use_refiner: true` for group-by queries.
+  """
+  @spec ivf_rabitq(t(), keyword()) :: t()
+  def ivf_rabitq(%__MODULE__{} = q, opts \\ []), do: %{q | params: {:ivf_rabitq, opts}}
+
+  @doc """
   Executes the group-by query against the given collection.
 
   Returns `Zvex.GroupByQuery.Group` structs, best group first. zvec validates
   the query: an unknown vector or group-by field, an array or vector group-by
-  field, an IVF-indexed vector field, or `use_refiner: true` return
+  field, an IVF, Vamana or DiskANN indexed vector field, or `use_refiner: true` return
   `{:error, Zvex.Error.t()}`. On a collection with no data zvec returns
   `{:ok, []}` before validating the group-by field.
   """
