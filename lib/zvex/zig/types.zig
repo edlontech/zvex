@@ -132,6 +132,8 @@ pub fn atom_to_quantize_type(term_val: beam.term) ?zvec.zvec_quantize_type_t {
     if (common.atom_eql(term_val, "fp16")) return zvec.ZVEC_QUANTIZE_TYPE_FP16;
     if (common.atom_eql(term_val, "int8")) return zvec.ZVEC_QUANTIZE_TYPE_INT8;
     if (common.atom_eql(term_val, "int4")) return zvec.ZVEC_QUANTIZE_TYPE_INT4;
+    if (common.atom_eql(term_val, "pq")) return zvec.ZVEC_QUANTIZE_TYPE_PQ;
+    if (common.atom_eql(term_val, "rabitq")) return zvec.ZVEC_QUANTIZE_TYPE_RABITQ;
     return null;
 }
 
@@ -140,6 +142,8 @@ pub fn quantize_type_to_atom(qt: zvec.zvec_quantize_type_t) beam.term {
         zvec.ZVEC_QUANTIZE_TYPE_FP16 => beam.make(.fp16, .{}),
         zvec.ZVEC_QUANTIZE_TYPE_INT8 => beam.make(.int8, .{}),
         zvec.ZVEC_QUANTIZE_TYPE_INT4 => beam.make(.int4, .{}),
+        zvec.ZVEC_QUANTIZE_TYPE_PQ => beam.make(.pq, .{}),
+        zvec.ZVEC_QUANTIZE_TYPE_RABITQ => beam.make(.rabitq, .{}),
         else => beam.make(.@"nil", .{}),
     };
 }

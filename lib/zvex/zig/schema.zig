@@ -60,11 +60,12 @@ fn apply_index_options(params: *zvec.zvec_index_params_t, idx_type: zvec.zvec_in
 
     if (common.get_map_value(index_map, "quantize")) |qt| {
         const quantize = types.atom_to_quantize_type(qt) orelse return invalid_arg("unknown quantize type");
+        if (quantize == zvec.ZVEC_QUANTIZE_TYPE_PQ and idx_type != zvec.ZVEC_INDEX_TYPE_IVF) return invalid_arg("quantize :pq requires an :ivf index");
         zvec.zvec_clear_error();
         if (common.check(zvec.zvec_index_params_set_quantize_type(params, quantize))) |err| return err;
     }
 
-    return switch (idx_type) {
+    if (switch (idx_type) {
         zvec.ZVEC_INDEX_TYPE_HNSW => apply_hnsw(params, index_map),
         zvec.ZVEC_INDEX_TYPE_IVF => apply_ivf(params, index_map),
         zvec.ZVEC_INDEX_TYPE_IVF_RABITQ => apply_ivf_rabitq(params, index_map),
@@ -73,7 +74,58 @@ fn apply_index_options(params: *zvec.zvec_index_params_t, idx_type: zvec.zvec_in
         zvec.ZVEC_INDEX_TYPE_INVERT => apply_invert(params, index_map),
         zvec.ZVEC_INDEX_TYPE_FTS => set_fts_params(params, index_map),
         else => null,
+    }) |err| return err;
+
+    return apply_quantizer(params, index_map);
+}
+
+/// Applies the optional `pq` keyword map and `enable_rotate` key. With `pq`,
+/// `enable_rotate` travels inside the PQ settings. `pq` requires
+/// `quantize: :pq`, which `apply_index_options` allows only on IVF.
+fn apply_quantizer(params: *zvec.zvec_index_params_t, index_map: beam.term) ?beam.term {
+    if (common.get_map_value(index_map, "pq")) |pq_map| {
+        if (e.enif_is_map(beam.context.env, pq_map.v) == 0) return invalid_arg("pq must be a keyword list");
+        if (zvec.zvec_index_params_get_quantize_type(params) != zvec.ZVEC_QUANTIZE_TYPE_PQ) return invalid_arg("pq requires quantize: :pq");
+
+        var pq: zvec.zvec_pq_quantizer_params_t = undefined;
+        zvec.zvec_clear_error();
+        if (common.check(zvec.zvec_index_params_get_quantizer_pq(params, &pq))) |err| return err;
+
+        pq.num_chunk = switch (common.opt(c_int, pq_map, "num_chunk", pq.num_chunk)) {
+            .ok => |v| v,
+            .err => |err| return err,
+        };
+        pq.num_bits = switch (common.opt(c_int, pq_map, "num_bits", pq.num_bits)) {
+            .ok => |v| v,
+            .err => |err| return err,
+        };
+        pq.fast_scan = switch (common.opt(bool, pq_map, "fast_scan", pq.fast_scan)) {
+            .ok => |v| v,
+            .err => |err| return err,
+        };
+        pq.opq_iter = switch (common.opt(u32, pq_map, "opq_iter", pq.opq_iter)) {
+            .ok => |v| v,
+            .err => |err| return err,
+        };
+        pq.opq_pq_iter = switch (common.opt(u32, pq_map, "opq_pq_iter", pq.opq_pq_iter)) {
+            .ok => |v| v,
+            .err => |err| return err,
+        };
+        pq.enable_rotate = switch (common.opt(bool, index_map, "enable_rotate", pq.enable_rotate)) {
+            .ok => |v| v,
+            .err => |err| return err,
+        };
+        zvec.zvec_clear_error();
+        return common.check(zvec.zvec_index_params_set_quantizer_pq(params, &pq));
+    }
+
+    if (common.get_map_value(index_map, "enable_rotate") == null) return null;
+    const rotate = switch (common.opt(bool, index_map, "enable_rotate", false)) {
+        .ok => |v| v,
+        .err => |err| return err,
     };
+    zvec.zvec_clear_error();
+    return common.check(zvec.zvec_index_params_set_quantizer_enable_rotate(params, rotate));
 }
 
 /// Overrides zvec's HNSW build defaults with the optional `m` and
@@ -309,8 +361,9 @@ fn shortest_f64(x: f32) f64 {
 }
 
 /// Builds the `:index` map of a schema field from its index params. Vector
-/// types carry `:metric` and `:quantize` plus their build options; scalar
-/// types carry only their own options.
+/// types carry `:metric`, `:quantize` and `:enable_rotate` (except
+/// IVF_RABITQ, where zvec drops it) plus their build options, and IVF
+/// carries `:pq`; scalar types carry only their own options.
 fn index_to_term(idx_type: zvec.zvec_index_type_t, idx_params: ?*const zvec.zvec_index_params_t, type_atom: beam.term) beam.term {
     if (idx_params == null) return beam.make(.{ .type = type_atom }, .{});
 
@@ -324,13 +377,16 @@ fn index_to_term(idx_type: zvec.zvec_index_type_t, idx_params: ?*const zvec.zvec
     }
 
     const metric_atom = types.metric_type_to_atom(zvec.zvec_index_params_get_metric_type(idx_params));
-    const quantize_atom = types.quantize_type_to_atom(zvec.zvec_index_params_get_quantize_type(idx_params));
+    const quantize_type = zvec.zvec_index_params_get_quantize_type(idx_params);
+    const quantize_atom = types.quantize_type_to_atom(quantize_type);
+    const rotate = zvec.zvec_index_params_get_quantizer_enable_rotate(idx_params);
 
     if (idx_type == zvec.ZVEC_INDEX_TYPE_HNSW) {
         return beam.make(.{
             .type = type_atom,
             .metric = metric_atom,
             .quantize = quantize_atom,
+            .enable_rotate = rotate,
             .m = @as(c_int, zvec.zvec_index_params_get_hnsw_m(idx_params)),
             .ef_construction = @as(c_int, zvec.zvec_index_params_get_hnsw_ef_construction(idx_params)),
         }, .{});
@@ -341,10 +397,24 @@ fn index_to_term(idx_type: zvec.zvec_index_type_t, idx_params: ?*const zvec.zvec
         var n_iters: c_int = 0;
         var use_soar: bool = false;
         _ = zvec.zvec_index_params_get_ivf_params(idx_params, &n_list, &n_iters, &use_soar);
+        var pq_term = beam.make(.@"nil", .{});
+        if (quantize_type == zvec.ZVEC_QUANTIZE_TYPE_PQ) {
+            var pq = std.mem.zeroes(zvec.zvec_pq_quantizer_params_t);
+            _ = zvec.zvec_index_params_get_quantizer_pq(idx_params, &pq);
+            pq_term = beam.make(.{
+                .num_chunk = pq.num_chunk,
+                .num_bits = pq.num_bits,
+                .fast_scan = pq.fast_scan,
+                .opq_iter = pq.opq_iter,
+                .opq_pq_iter = pq.opq_pq_iter,
+            }, .{});
+        }
         return beam.make(.{
             .type = type_atom,
             .metric = metric_atom,
             .quantize = quantize_atom,
+            .enable_rotate = rotate,
+            .pq = pq_term,
             .n_list = n_list,
             .n_iters = n_iters,
             .use_soar = use_soar,
@@ -377,6 +447,7 @@ fn index_to_term(idx_type: zvec.zvec_index_type_t, idx_params: ?*const zvec.zvec
             .type = type_atom,
             .metric = metric_atom,
             .quantize = quantize_atom,
+            .enable_rotate = rotate,
             .max_degree = max_degree,
             .search_list_size = search_list_size,
             .alpha = shortest_f64(alpha),
@@ -391,13 +462,14 @@ fn index_to_term(idx_type: zvec.zvec_index_type_t, idx_params: ?*const zvec.zvec
             .type = type_atom,
             .metric = metric_atom,
             .quantize = quantize_atom,
+            .enable_rotate = rotate,
             .max_degree = @as(c_int, zvec.zvec_index_params_get_diskann_max_degree(idx_params)),
             .list_size = @as(c_int, zvec.zvec_index_params_get_diskann_list_size(idx_params)),
             .pq_chunk_num = @as(c_int, zvec.zvec_index_params_get_diskann_pq_chunk_num(idx_params)),
         }, .{});
     }
 
-    return beam.make(.{ .type = type_atom, .metric = metric_atom, .quantize = quantize_atom }, .{});
+    return beam.make(.{ .type = type_atom, .metric = metric_atom, .quantize = quantize_atom, .enable_rotate = rotate }, .{});
 }
 
 pub fn build_field_schema(field_map: beam.term) FieldSchemaResult {

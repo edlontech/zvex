@@ -11,7 +11,9 @@ defmodule Zvex.Collection.Schema.IndexParams do
   |---|---|---|
   | `:type` | all | **Required.** Index algorithm: `:hnsw`, `:ivf`, `:flat`, `:ivf_rabitq`, `:vamana`, `:diskann`, `:invert`, or `:fts`. |
   | `:metric` | vector | Distance metric: `:l2`, `:ip`, `:cosine`, or `:mipsl2`. |
-  | `:quantize` | vector | Quantization: `:fp16`, `:int8`, or `:int4`. |
+  | `:quantize` | vector | Quantization: `:fp16`, `:int8`, `:int4`, `:pq` (IVF only), or `:rabitq`. |
+  | `:enable_rotate` | vector | Rotate vectors before quantization: random rotation for `:int8`/`:int4`, learned OPQ with `:pq`. zvec ignores it on IVF_RABITQ. |
+  | `:pq` | IVF | Keyword list of PQ settings; requires `quantize: :pq` on an `:ivf` index: `:num_chunk` (default 8), `:num_bits` (4 or 8, default 8), `:fast_scan` (requires `num_bits: 4`, default `false`), `:opq_iter` (default 5), `:opq_pq_iter` (default 4). |
   | `:m` | HNSW | Max connections per node (higher = better recall, more memory). |
   | `:ef_construction` | HNSW | Build-time search width (higher = better index, slower build). |
   | `:n_list` | IVF, IVF_RABITQ | Number of inverted-file partitions (IVF_RABITQ default 1024). |
@@ -42,6 +44,11 @@ defmodule Zvex.Collection.Schema.IndexParams do
   64 to 4095 and an `:l2`, `:ip` or `:cosine` metric; zvec rejects anything
   else when the collection or index is created.
 
+  `quantize: :pq` requires an `:ivf` index on a `:vector_fp32` field with an
+  `:l2`, `:ip` or `:cosine` metric, and `:pq` without `quantize: :pq` is
+  rejected. With `num_bits: 4` the dimension must be divisible by
+  `:num_chunk`. Plain IVF rejects `quantize: :rabitq`.
+
   IVF_RABITQ needs arm64, or x86_64 with AVX2 or AVX512, on Linux or macOS.
   DiskANN needs x86_64 or arm64 on Linux, macOS or Windows. Only macOS arm64
   is verified.
@@ -58,6 +65,8 @@ defmodule Zvex.Collection.Schema.IndexParams do
     :type,
     :metric,
     :quantize,
+    :enable_rotate,
+    :pq,
     :m,
     :ef_construction,
     :n_list,
@@ -84,7 +93,9 @@ defmodule Zvex.Collection.Schema.IndexParams do
   @type t :: %__MODULE__{
           type: :hnsw | :ivf | :flat | :ivf_rabitq | :vamana | :diskann | :invert | :fts,
           metric: :l2 | :ip | :cosine | :mipsl2 | nil,
-          quantize: :fp16 | :int8 | :int4 | nil,
+          quantize: :fp16 | :int8 | :int4 | :pq | :rabitq | nil,
+          enable_rotate: boolean() | nil,
+          pq: keyword() | nil,
           m: pos_integer() | nil,
           ef_construction: pos_integer() | nil,
           n_list: pos_integer() | nil,
@@ -119,6 +130,8 @@ defmodule Zvex.Collection.Schema.IndexParams do
       type: Keyword.fetch!(opts, :type),
       metric: Keyword.get(opts, :metric),
       quantize: Keyword.get(opts, :quantize),
+      enable_rotate: Keyword.get(opts, :enable_rotate),
+      pq: Keyword.get(opts, :pq),
       m: Keyword.get(opts, :m),
       ef_construction: Keyword.get(opts, :ef_construction),
       n_list: Keyword.get(opts, :n_list),
@@ -150,6 +163,7 @@ defmodule Zvex.Collection.Schema.IndexParams do
         {:tokenizer, t} -> {:tokenizer, to_string(t)}
         {:filters, fs} when is_list(fs) -> {:filters, Enum.map(fs, &to_string/1)}
         {:extra_params, p} when is_map(p) -> {:extra_params, JSON.encode!(p)}
+        {:pq, kw} when is_list(kw) -> {:pq, if(Keyword.keyword?(kw), do: Map.new(kw), else: kw)}
         pair -> pair
       end
     end

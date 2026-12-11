@@ -748,7 +748,8 @@ defmodule Zvex.Collection do
             idx_map when is_map(idx_map) ->
               %{
                 struct(IndexParams, idx_map)
-                | extra_params: decode_extra_params(Map.get(idx_map, :extra_params))
+                | extra_params: decode_extra_params(Map.get(idx_map, :extra_params)),
+                  pq: pq_to_keyword(Map.get(idx_map, :pq))
               }
           end
 
@@ -772,6 +773,11 @@ defmodule Zvex.Collection do
   defp decode_extra_params(nil), do: nil
   defp decode_extra_params(""), do: nil
   defp decode_extra_params(json) when is_binary(json), do: JSON.decode!(json)
+
+  defp pq_to_keyword(nil), do: nil
+
+  defp pq_to_keyword(%{num_chunk: c, num_bits: b, fast_scan: f, opq_iter: o, opq_pq_iter: p}),
+    do: [num_chunk: c, num_bits: b, fast_scan: f, opq_iter: o, opq_pq_iter: p]
 end
 
 defimpl Inspect, for: Zvex.Collection do

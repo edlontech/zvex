@@ -134,4 +134,77 @@ defmodule Zvex.IndexTypesIntegrationTest do
     assert :ok = Collection.create_index(coll, "v", type: :vamana, metric: :l2)
     assert %{type: :vamana} = field_index(coll)
   end
+
+  describe "quantizers" do
+    @pq [num_chunk: 16, num_bits: 8, fast_scan: false, opq_iter: 5, opq_pq_iter: 4]
+
+    test "ivf with pq round-trips and queries", %{test_dir: dir} do
+      index_opts = [
+        type: :ivf,
+        metric: :l2,
+        n_list: 4,
+        quantize: :pq,
+        pq: @pq,
+        enable_rotate: true
+      ]
+
+      coll = create_seeded(dir, "c", index_opts)
+
+      assert {:ok, [_ | _]} = query(coll)
+      assert %{quantize: :pq, pq: @pq, enable_rotate: true} = field_index(coll)
+    end
+
+    test "pq on hnsw is rejected", %{test_dir: dir} do
+      assert {:error, _} =
+               Collection.create(Path.join(dir, "c"), schema(type: :hnsw, quantize: :pq, pq: []))
+    end
+
+    test "quantize pq on hnsw without pq options is rejected", %{test_dir: dir} do
+      assert {:error, %Zvex.Error.Invalid.Argument{}} =
+               Collection.create(Path.join(dir, "c"), schema(type: :hnsw, quantize: :pq))
+    end
+
+    test "pq without quantize pq is rejected", %{test_dir: dir} do
+      index_opts = [type: :ivf, metric: :l2, pq: [num_chunk: 16]]
+
+      assert {:error, %Zvex.Error.Invalid.Argument{}} =
+               Collection.create(Path.join(dir, "c"), schema(index_opts))
+    end
+
+    test "invalid pq bits are rejected", %{test_dir: dir} do
+      index_opts = [type: :ivf, metric: :l2, quantize: :pq, pq: [num_bits: 5]]
+
+      assert {:error, %Zvex.Error.Invalid.Argument{}} =
+               Collection.create(Path.join(dir, "c"), schema(index_opts))
+    end
+
+    test "non-keyword pq is rejected", %{test_dir: dir} do
+      index_opts = [type: :ivf, metric: :l2, quantize: :pq, pq: [16]]
+
+      assert {:error, %Zvex.Error.Invalid.Argument{message: msg}} =
+               Collection.create(Path.join(dir, "c"), schema(index_opts))
+
+      assert msg =~ "pq"
+    end
+
+    test "enable_rotate round-trips on hnsw", %{test_dir: dir} do
+      {:ok, rotated} =
+        Collection.create(
+          Path.join(dir, "rotated"),
+          schema(type: :hnsw, quantize: :int8, enable_rotate: true)
+        )
+
+      {:ok, plain} =
+        Collection.create(Path.join(dir, "plain"), schema(type: :hnsw, quantize: :int8))
+
+      assert %{enable_rotate: true} = field_index(rotated)
+      assert %{enable_rotate: false} = field_index(plain)
+    end
+
+    test "ivf_rabitq readback has no enable_rotate", %{test_dir: dir} do
+      {:ok, coll} = Collection.create(Path.join(dir, "c"), schema(type: :ivf_rabitq, metric: :l2))
+
+      assert %{type: :ivf_rabitq, quantize: :rabitq, enable_rotate: nil} = field_index(coll)
+    end
+  end
 end

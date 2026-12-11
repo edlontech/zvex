@@ -311,5 +311,10 @@ defmodule Zvex.Collection.SchemaTest do
       assert %IndexParams{type: :vamana, max_degree: 32, alpha: 1.5} =
                IndexParams.from_opts(type: :vamana, max_degree: 32, alpha: 1.5)
     end
+
+    test "to_native converts pq to a map" do
+      assert IndexParams.to_native(%{type: :ivf, pq: [num_chunk: 16]}) ==
+               %{type: :ivf, pq: %{num_chunk: 16}}
+    end
   end
 end
