@@ -9,10 +9,12 @@ const coll = @import("zig/collection.zig");
 const query_mod = @import("zig/query.zig");
 const document = @import("zig/document.zig");
 const resource = @import("zig/resource.zig");
+const iterator = @import("zig/iterator.zig");
 
 const make_error_result = common.make_error_result;
 
 pub const CollectionResource = resource.CollectionResource;
+pub const IteratorResource = resource.IteratorResource;
 
 pub fn version() beam.term {
     const ver = zvec.zvec_get_version();
@@ -91,6 +93,9 @@ pub const collection_field_names = coll.collection_field_names;
 pub const collection_query = query_mod.collection_query;
 pub const collection_multi_query = query_mod.collection_multi_query;
 pub const collection_group_by_query = query_mod.collection_group_by_query;
+pub const collection_iterator_open = iterator.collection_iterator_open;
+pub const iterator_next = iterator.iterator_next;
+pub const iterator_close = iterator.iterator_close;
 pub const doc_serialize = document.doc_serialize;
 pub const doc_deserialize = document.doc_deserialize;
 pub const doc_memory_usage = document.doc_memory_usage;

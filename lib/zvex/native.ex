@@ -36,7 +36,7 @@ defmodule Zvex.Native do
         else: [ZiglerPrecompiled.current_target_triple()]
       ),
     zig_code_path: "native.zig",
-    resources: [:CollectionResource],
+    resources: [:CollectionResource, :IteratorResource],
     c: [
       include_dirs: [{:priv, "include"}],
       library_dirs: [{:priv, "lib"}],
@@ -67,6 +67,7 @@ defmodule Zvex.Native do
       collection_has_index: [:dirty_cpu, arity: 2],
       collection_insert: [:dirty_cpu, arity: 2],
       collection_insert_with_results: [:dirty_cpu, arity: 2],
+      collection_iterator_open: [:dirty_cpu, arity: 2],
       collection_multi_query: [:dirty_cpu, arity: 2],
       collection_open: [:dirty_cpu, arity: 2],
       collection_optimize: [:dirty_cpu, arity: 1],
@@ -82,6 +83,8 @@ defmodule Zvex.Native do
       initialize: 0,
       initialize_with_config: 1,
       is_initialized: 0,
+      iterator_close: [:dirty_cpu, arity: 1],
+      iterator_next: [:dirty_cpu, arity: 2],
       shutdown: 0,
       version: 0,
       version_major: 0,

@@ -8,6 +8,10 @@ pub const CollectionData = struct {
     ptr: *zvec.zvec_collection_t,
     closed: bool,
     lock: std.Io.RwLock = .init,
+    /// Open document iterators; changed only atomically. `close_collection`
+    /// refuses to close while this is non-zero, because zvec would block
+    /// until they close.
+    active_iterators: u32 = 0,
 };
 
 pub const CollectionCallbacks = struct {
@@ -19,6 +23,34 @@ pub const CollectionCallbacks = struct {
 };
 
 pub const CollectionResource = beam.Resource(CollectionData, root, .{ .Callbacks = CollectionCallbacks });
+
+pub const IteratorData = struct {
+    ptr: *zvec.zvec_doc_iterator_t,
+    /// Kept (`enif_keep_resource`) for the iterator's lifetime so the
+    /// collection is never released while zvec still reads from it.
+    collection: CollectionResource,
+    closed: bool = false,
+    /// Serializes `next` and explicit `close` on one iterator.
+    lock: std.Io.Mutex = .init,
+};
+
+pub const IteratorCallbacks = struct {
+    pub fn dtor(data: *IteratorData) void {
+        close_iterator(data);
+    }
+};
+
+pub const IteratorResource = beam.Resource(IteratorData, root, .{ .Callbacks = IteratorCallbacks });
+
+/// Closes the zvec iterator once, then gives up the iterator's slot and its
+/// reference to the collection. The engine iterator must close while the
+/// collection is still alive, so the collection reference goes last.
+pub fn close_iterator(data: *IteratorData) void {
+    if (@cmpxchgStrong(bool, &data.closed, false, true, .seq_cst, .seq_cst) != null) return;
+    zvec.zvec_doc_iterator_close(data.ptr);
+    _ = @atomicRmw(u32, &data.collection.__payload.active_iterators, .Sub, 1, .seq_cst);
+    data.collection.release();
+}
 
 pub const CollectionGuard = struct {
     ptr: *zvec.zvec_collection_t,
@@ -61,6 +93,10 @@ pub fn close_collection(resource_term: beam.term) beam.term {
 
     if (data.closed) {
         return beam.make(.ok, .{});
+    }
+
+    if (@atomicLoad(u32, &data.active_iterators, .seq_cst) > 0) {
+        return beam.make(.{ .@"error", .{ beam.make(.failed_precondition, .{}), "collection has open iterators; finish or halt their streams first" } }, .{});
     }
 
     data.closed = true;

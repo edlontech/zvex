@@ -374,7 +374,7 @@ fn apply_filter(target: anytype, comptime set_filter: anytype, map: beam.term) ?
 
 /// Applies the optional `"output_fields"` list of `map` to `target` via
 /// `set_output_fields`. An empty list leaves zvec's default (all fields).
-fn apply_output_fields(target: anytype, comptime set_output_fields: anytype, map: beam.term) ?beam.term {
+pub fn apply_output_fields(target: anytype, comptime set_output_fields: anytype, map: beam.term) ?beam.term {
     const fields_list_term = common.get_map_value(map, "output_fields") orelse return null;
     var fields_arr = document.build_pk_array(fields_list_term) orelse
         return invalid_arg("output_fields must be a list of strings");
@@ -515,7 +515,7 @@ fn apply_params(target: anytype, comptime set_hnsw: anytype, comptime set_ivf: a
 
 /// Applies the optional boolean `key` of `map` to `target` via `setter`.
 /// Absent keeps zvec's default; anything but `true`/`false` is rejected.
-fn apply_bool(target: anytype, comptime setter: anytype, map: beam.term, comptime key: []const u8) ?beam.term {
+pub fn apply_bool(target: anytype, comptime setter: anytype, map: beam.term, comptime key: []const u8) ?beam.term {
     const term = common.get_map_value(map, key) orelse return null;
     const value = if (common.atom_eql(term, "true")) true else if (common.atom_eql(term, "false")) false else return invalid_arg(key ++ " must be a boolean");
     zvec.zvec_clear_error();

@@ -102,6 +102,10 @@ defmodule Zvex.Collection do
   Closes the collection, releasing its native resources.
 
   After closing, all operations on this handle will return an error.
+
+  Returns `{:error, %Zvex.Error.Invalid.FailedPrecondition{}}` while document
+  iterators (streams) on this collection are open; the collection stays
+  usable and can be closed once they finish.
   """
   @spec close(t()) :: :ok | {:error, Zvex.Error.t()}
   def close(%__MODULE__{} = collection) do
@@ -119,13 +123,16 @@ defmodule Zvex.Collection do
   @doc """
   Closes the collection (if open) and deletes its data directory from disk.
 
-  This is a destructive, irreversible operation.
+  This is a destructive, irreversible operation. When the collection cannot
+  be closed (for example while a stream is open), the close error is
+  returned and the directory is left in place.
   """
   @spec drop(t()) :: :ok | {:error, Zvex.Error.t()}
   def drop(%__MODULE__{} = collection) do
-    _ = close(collection)
-    File.rm_rf!(collection.path)
-    :ok
+    with :ok <- close(collection) do
+      File.rm_rf!(collection.path)
+      :ok
+    end
   end
 
   @doc "Like `drop/1` but raises on error."
