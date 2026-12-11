@@ -95,6 +95,22 @@ defmodule Zvex.DocumentIntegrationTest do
     end
   end
 
+  describe "NUL bytes" do
+    setup [:create_collection]
+
+    test "keys and output fields with NUL are rejected, not truncated", %{collection: coll} do
+      assert {:ok, _} = Collection.insert(coll, build_doc("a", [1.0, 1.0, 1.0, 1.0]))
+
+      assert {:error, %Zvex.Error.Invalid.Argument{}} = Collection.delete(coll, ["a\0b"])
+      assert {:error, %Zvex.Error.Invalid.Argument{}} = Collection.fetch(coll, ["a\0b"])
+      assert {:ok, [%Document{pk: "a"}]} = Collection.fetch(coll, ["a"])
+
+      assert_raise Zvex.Error.Invalid.Argument, fn ->
+        coll |> Collection.stream!(output_fields: ["title\0x"]) |> Enum.to_list()
+      end
+    end
+  end
+
   describe "batch insert" do
     setup [:create_collection]
 

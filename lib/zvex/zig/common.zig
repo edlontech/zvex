@@ -45,6 +45,14 @@ pub fn get_map_value(map: beam.term, key: []const u8) ?beam.term {
     return null;
 }
 
+pub fn invalid_arg(msg: []const u8) beam.term {
+    return beam.make(.{ .@"error", .{ beam.make(.invalid_argument, .{}), msg } }, .{});
+}
+
+pub fn alloc_error(msg: []const u8) beam.term {
+    return beam.make(.{ .@"error", .{ beam.make(.resource_exhausted, .{}), msg } }, .{});
+}
+
 pub fn get_int_from_term(comptime T: type, term_val: beam.term) ?T {
     return beam.get(T, term_val, .{}) catch null;
 }

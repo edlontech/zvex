@@ -674,7 +674,7 @@ pub fn collection_fetch(resource_term: beam.term, pks_list: beam.term) beam.term
     while (di > 0) {
         di -= 1;
         if (result_docs[di]) |doc_ptr| {
-            const doc_term = document.extract_doc_to_term(doc_ptr, coll_schema);
+            const doc_term = document.extract_doc_to_term(doc_ptr, coll_schema) orelse return common.make_error_result(zvec.ZVEC_ERROR_INTERNAL_ERROR);
             docs_result_list = beam.make_list_cell(doc_term, docs_result_list, .{});
         }
     }

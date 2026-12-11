@@ -89,9 +89,7 @@ pub fn build_index_params(index_map: beam.term, out: *?*zvec.zvec_index_params_t
     return beam.make(.ok, .{});
 }
 
-fn invalid_arg(msg: []const u8) beam.term {
-    return beam.make(.{ .@"error", .{ beam.make(.invalid_argument, .{}), msg } }, .{});
-}
+const invalid_arg = common.invalid_arg;
 
 /// Applies the optional `tokenizer`, `filters` and `extra_params` keys of
 /// `index_map` to FTS index params. Absent keys keep zvec's defaults. Returns

@@ -23,6 +23,9 @@ pub const PkArray = struct {
     }
 };
 
+/// Copies a list of binaries into NUL-terminated C strings. Returns null for
+/// anything but a proper list of binaries, more than `MAX_PKS` entries, or an
+/// entry containing a NUL byte (C would silently truncate it to another key).
 pub fn build_pk_array(pks_list: beam.term) ?PkArray {
     var count: usize = 0;
     var total_size: usize = 0;
@@ -33,6 +36,7 @@ pub fn build_pk_array(pks_list: beam.term) ?PkArray {
         while (e.enif_get_list_cell(beam.context.env, list, &head, &tail) == 1) : (list = tail) {
             var bin: e.ErlNifBinary = undefined;
             if (e.enif_inspect_binary(beam.context.env, head, &bin) == 0) return null;
+            if (std.mem.indexOfScalar(u8, @as([*]const u8, @ptrCast(bin.data))[0..bin.size], 0) != null) return null;
             if (count >= MAX_PKS) return null;
             total_size += bin.size + 1;
             count += 1;
@@ -379,8 +383,10 @@ fn extract_field_value(doc: *const zvec.zvec_doc_t, name_ptr: [*:0]const u8, sch
 }
 
 /// Converts `doc` to `%{pk, fields}`. With `schema`, binary fields keep their
-/// type; without it (a deserialized doc) they read back as strings.
-pub fn extract_doc_to_term(doc: *const zvec.zvec_doc_t, schema: ?*const zvec.zvec_collection_schema_t) beam.term {
+/// type; without it (a deserialized doc) they read back as strings. Returns
+/// null when zvec cannot list the doc's fields (its last error is set), so
+/// callers report an error instead of a doc with fields silently missing.
+pub fn extract_doc_to_term(doc: *const zvec.zvec_doc_t, schema: ?*const zvec.zvec_collection_schema_t) ?beam.term {
     var pk_term: beam.term = beam.make(.@"nil", .{});
     const pk_ptr = zvec.zvec_doc_get_pk_copy(doc);
     if (pk_ptr) |pkp| {
@@ -393,12 +399,7 @@ pub fn extract_doc_to_term(doc: *const zvec.zvec_doc_t, schema: ?*const zvec.zve
     var field_count: usize = 0;
     const names_rc = zvec.zvec_doc_get_field_names(doc, @ptrCast(&field_names), &field_count);
 
-    if (names_rc != zvec.ZVEC_OK) {
-        return beam.make(.{
-            .pk = pk_term,
-            .fields = beam.make_empty_list(.{}),
-        }, .{});
-    }
+    if (names_rc != zvec.ZVEC_OK) return null;
 
     var fields_list = beam.make_empty_list(.{});
     var fi: usize = field_count;
@@ -417,7 +418,8 @@ pub fn extract_doc_to_term(doc: *const zvec.zvec_doc_t, schema: ?*const zvec.zve
     }, .{});
 }
 
-pub fn extract_query_result_to_term(doc: *const zvec.zvec_doc_t, schema: ?*const zvec.zvec_collection_schema_t) beam.term {
+/// Like `extract_doc_to_term`, plus `score` and `doc_id`.
+pub fn extract_query_result_to_term(doc: *const zvec.zvec_doc_t, schema: ?*const zvec.zvec_collection_schema_t) ?beam.term {
     var pk_term: beam.term = beam.make(.@"nil", .{});
     const pk_ptr = zvec.zvec_doc_get_pk_copy(doc);
     if (pk_ptr) |pkp| {
@@ -433,14 +435,7 @@ pub fn extract_query_result_to_term(doc: *const zvec.zvec_doc_t, schema: ?*const
     var field_count: usize = 0;
     const names_rc = zvec.zvec_doc_get_field_names(doc, @ptrCast(&field_names), &field_count);
 
-    if (names_rc != zvec.ZVEC_OK) {
-        return beam.make(.{
-            .pk = pk_term,
-            .score = score,
-            .doc_id = doc_id,
-            .fields = beam.make_empty_list(.{}),
-        }, .{});
-    }
+    if (names_rc != zvec.ZVEC_OK) return null;
 
     var fields_list = beam.make_empty_list(.{});
     var fi: usize = field_count;
@@ -538,7 +533,7 @@ pub fn doc_deserialize(binary: beam.term) beam.term {
         return beam.make(.{ .@"error", .{ beam.make(.internal_error, .{}), "deserialize returned null doc" } }, .{});
 
     defer zvec.zvec_doc_destroy(doc_ptr);
-    const result = extract_doc_to_term(doc_ptr, null);
+    const result = extract_doc_to_term(doc_ptr, null) orelse return common.make_error_result(zvec.ZVEC_ERROR_INTERNAL_ERROR);
 
     return beam.make(.{ .ok, result }, .{});
 }

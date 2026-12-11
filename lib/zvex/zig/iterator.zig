@@ -73,8 +73,8 @@ pub fn iterator_next(iterator_term: beam.term, max_term: beam.term) beam.term {
         const rc = zvec.zvec_doc_iterator_next(data.ptr, &doc);
         if (rc != zvec.ZVEC_OK) return common.make_error_result(rc);
         const d = doc orelse break;
-        const term = document.extract_doc_to_term(d, data.schema);
-        zvec.zvec_doc_destroy(d);
+        defer zvec.zvec_doc_destroy(d);
+        const term = document.extract_doc_to_term(d, data.schema) orelse return common.make_error_result(zvec.ZVEC_ERROR_INTERNAL_ERROR);
         reversed = beam.make_list_cell(term, reversed, .{});
     }
 
@@ -95,10 +95,5 @@ pub fn iterator_close(iterator_term: beam.term) beam.term {
     return beam.make(.ok, .{});
 }
 
-fn invalid_arg(msg: []const u8) beam.term {
-    return beam.make(.{ .@"error", .{ beam.make(.invalid_argument, .{}), msg } }, .{});
-}
-
-fn alloc_error(msg: []const u8) beam.term {
-    return beam.make(.{ .@"error", .{ beam.make(.resource_exhausted, .{}), msg } }, .{});
-}
+const invalid_arg = common.invalid_arg;
+const alloc_error = common.alloc_error;

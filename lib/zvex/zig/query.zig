@@ -193,7 +193,7 @@ pub fn collection_group_by_query(resource_term: beam.term, query_map: beam.term)
         i -= 1;
         const g = groups[i];
         const value: []const u8 = if (g.group_by_value) |v| std.mem.span(@as([*:0]const u8, @ptrCast(v))) else "";
-        const pair = beam.make(.{ value, docs_to_list(@ptrCast(g.docs), g.doc_count, schema) }, .{});
+        const pair = beam.make(.{ value, docs_to_list(@ptrCast(g.docs), g.doc_count, schema) orelse return common.make_error_result(zvec.ZVEC_ERROR_INTERNAL_ERROR) }, .{});
         list = beam.make_list_cell(pair, list, .{});
     }
     return beam.make(.{ .ok, list }, .{});
@@ -213,26 +213,27 @@ fn results_to_term(coll_ptr: *zvec.zvec_collection_t, result_docs: [*c]?*zvec.zv
     defer zvec.zvec_docs_free(@ptrCast(result_docs), result_count);
     const schema = document.load_schema(coll_ptr) orelse return common.make_error_result(zvec.ZVEC_ERROR_INTERNAL_ERROR);
     defer zvec.zvec_collection_schema_destroy(schema);
-    return beam.make(.{ .ok, docs_to_list(result_docs, result_count, schema) }, .{});
+    const list = docs_to_list(result_docs, result_count, schema) orelse return common.make_error_result(zvec.ZVEC_ERROR_INTERNAL_ERROR);
+    return beam.make(.{ .ok, list }, .{});
 }
 
 /// Converts a zvec doc array to a list of result maps, skipping null
-/// entries. Frees nothing; the caller owns the array.
-fn docs_to_list(docs: [*c]?*zvec.zvec_doc_t, count: usize, schema: *const zvec.zvec_collection_schema_t) beam.term {
+/// entries; null if any doc cannot be read. Frees nothing; the caller owns
+/// the array.
+fn docs_to_list(docs: [*c]?*zvec.zvec_doc_t, count: usize, schema: *const zvec.zvec_collection_schema_t) ?beam.term {
     var list = beam.make_empty_list(.{});
     var i: usize = count;
     while (i > 0) {
         i -= 1;
         if (docs[i]) |doc_ptr| {
-            list = beam.make_list_cell(document.extract_query_result_to_term(doc_ptr, schema), list, .{});
+            const term = document.extract_query_result_to_term(doc_ptr, schema) orelse return null;
+            list = beam.make_list_cell(term, list, .{});
         }
     }
     return list;
 }
 
-fn invalid_arg(msg: []const u8) beam.term {
-    return beam.make(.{ .@"error", .{ beam.make(.invalid_argument, .{}), msg } }, .{});
-}
+const invalid_arg = common.invalid_arg;
 
 fn check(rc: zvec.zvec_error_code_t) ?beam.term {
     return if (rc != zvec.ZVEC_OK) common.make_error_result(rc) else null;
@@ -351,9 +352,7 @@ fn apply_rerank(mq: *zvec.zvec_multi_query_t, map: beam.term) ?beam.term {
     return invalid_arg("invalid rerank");
 }
 
-fn alloc_error(msg: []const u8) beam.term {
-    return beam.make(.{ .@"error", .{ beam.make(.resource_exhausted, .{}), msg } }, .{});
-}
+const alloc_error = common.alloc_error;
 
 /// Applies the optional `"filter"` key of `map` to `target` via `set_filter`.
 /// Returns an error term on failure, `null` on success. Never destroys `target`.
