@@ -23,7 +23,7 @@ defmodule Zvex.Document do
   alias Zvex.Collection.Schema
   alias Zvex.Vector
 
-  defstruct fields: %{}, pk: nil
+  defstruct fields: %{}, pk: nil, doc_id: 0, score: 0.0, operator: :insert
 
   @typedoc """
   A typed document for insertion into a zvec collection.
@@ -31,10 +31,15 @@ defmodule Zvex.Document do
   - `:fields` — map of `"field_name" => {type_atom, value}` tuples preserving
     type information through NIF boundaries.
   - `:pk` — the primary key value (a string), or `nil` if not yet set.
+  - `:doc_id`, `:score`, `:operator` are native serialization metadata only.
+    They do not control collection writes, document IDs or query ranking.
   """
   @type t :: %__MODULE__{
           fields: %{String.t() => {atom(), term()}},
-          pk: String.t() | nil
+          pk: String.t() | nil,
+          doc_id: non_neg_integer(),
+          score: float(),
+          operator: :insert | :upsert | :update | :delete
         }
 
   @doc "Creates an empty document with no fields and no primary key."
@@ -82,11 +87,12 @@ defmodule Zvex.Document do
   @doc """
   Merges two documents. Fields from `doc2` overwrite those in `doc1`.
   The primary key is taken from `doc2` if set, otherwise from `doc1`.
+  Serialization metadata stays with `doc1`.
   """
   @spec merge(t(), t()) :: t()
   def merge(%__MODULE__{} = doc1, %__MODULE__{} = doc2) do
     pk = if doc2.pk, do: doc2.pk, else: doc1.pk
-    %__MODULE__{pk: pk, fields: Map.merge(doc1.fields, doc2.fields)}
+    %{doc1 | pk: pk, fields: Map.merge(doc1.fields, doc2.fields)}
   end
 
   @doc "Returns a new empty document, discarding all fields and the primary key."
@@ -134,6 +140,8 @@ defmodule Zvex.Document do
   @doc """
   Sets a field with an explicit `type` atom, bypassing automatic type inference.
 
+  For `:array_int32`, `:array_int64`, `:array_uint32`, `:array_uint64`,
+  `:array_float` and `:array_double`, pass a list of numbers of the given type.
   For `:array_string`, pass a list of binaries without NUL bytes, for example
   `Document.put(doc, "tags", ["red", "blue"], :array_string)`.
   """
@@ -224,28 +232,70 @@ defmodule Zvex.Document do
 
   # -- Serialization ----------------------------------------------------------
 
-  @doc "Serializes the document to a compact binary representation via the native layer."
+  @doc """
+  Serializes the document with its unsigned 64-bit `:doc_id`, single-precision
+  `:score` and `:operator`. Collection writes ignore these metadata fields.
+
+      doc = %Zvex.Document{pk: "one", doc_id: 42, score: 0.75, operator: :update}
+      {:ok, binary} = Zvex.Document.serialize(doc)
+  """
   @spec serialize(t()) :: {:ok, binary()} | {:error, Zvex.Error.t()}
   def serialize(%__MODULE__{} = doc) do
-    doc |> to_native_map() |> Zvex.Native.doc_serialize() |> Zvex.Error.from_native()
+    doc
+    |> to_native_map()
+    |> Map.merge(Map.take(doc, [:doc_id, :score, :operator]))
+    |> Zvex.Native.doc_serialize()
+    |> Zvex.Error.from_native()
   end
 
   @doc "Like `serialize/1` but raises on error."
   @spec serialize!(t()) :: binary()
   def serialize!(doc), do: serialize(doc) |> Zvex.Error.unwrap!()
 
-  @doc "Deserializes a binary produced by `serialize/1` back into a document."
+  @doc """
+  Deserializes a trusted binary produced by `serialize/1`.
+
+  Without a schema, floating-point and unsigned arrays share their native
+  representation with vectors and decode as vectors. Use `deserialize/2`
+  to distinguish them. Signed integer arrays decode as lists.
+  """
   @spec deserialize(binary()) :: {:ok, t()} | {:error, Zvex.Error.t()}
   def deserialize(binary) when is_binary(binary) do
-    case Zvex.Native.doc_deserialize(binary) |> Zvex.Error.from_native() do
-      {:ok, native_map} -> {:ok, from_native_map(native_map)}
-      error -> error
+    binary |> Zvex.Native.doc_deserialize() |> decode_document()
+  end
+
+  @doc "Uses the schema's field types to disambiguate arrays, vectors and binaries, without validating the document."
+  @spec deserialize(binary(), Schema.t()) :: {:ok, t()} | {:error, Zvex.Error.t()}
+  def deserialize(binary, %Schema{} = schema) when is_binary(binary) do
+    types = Map.new(schema.fields, &{&1.name, &1.data_type})
+    binary |> Zvex.Native.doc_deserialize_with_types(types) |> decode_document()
+  end
+
+  defp decode_document(result) do
+    case Zvex.Error.from_native(result) do
+      {:ok, native_map} ->
+        doc = from_native_map(native_map)
+
+        {:ok,
+         %{
+           doc
+           | doc_id: native_map.doc_id,
+             score: native_map.score,
+             operator: native_map.operator
+         }}
+
+      error ->
+        error
     end
   end
 
   @doc "Like `deserialize/1` but raises on error."
   @spec deserialize!(binary()) :: t()
   def deserialize!(binary), do: deserialize(binary) |> Zvex.Error.unwrap!()
+
+  @doc "Like `deserialize/2` but raises on error."
+  @spec deserialize!(binary(), Schema.t()) :: t()
+  def deserialize!(binary, schema), do: deserialize(binary, schema) |> Zvex.Error.unwrap!()
 
   @doc "Returns the estimated memory usage of the document in bytes."
   @spec memory_usage(t()) :: {:ok, non_neg_integer()} | {:error, Zvex.Error.t()}

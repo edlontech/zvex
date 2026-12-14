@@ -221,6 +221,24 @@ Zvex.Collection.drop_column(collection, "metadata")
 
 ### Documents
 
+String and numeric arrays accept lists. Numeric element types are `:array_int32`,
+`:array_int64`, `:array_uint32`, `:array_uint64`, `:array_float` and `:array_double`.
+Collection reads use the stored schema. For standalone binaries, pass a schema to
+`deserialize/2` to distinguish unsigned and floating-point arrays from vectors.
+
+```elixir
+alias Zvex.{Collection.Schema, Document}
+
+schema = Schema.new("samples") |> Schema.add_field("values", :array_float)
+doc = %Document{pk: "one", operator: :update, doc_id: 42, score: 0.75}
+doc = Document.put(doc, "values", [1.5, 2.5], :array_float)
+{:ok, binary} = Document.serialize(doc)
+{:ok, ^doc} = Document.deserialize(binary, schema)
+```
+
+`operator`, `doc_id` and `score` are serialization metadata, not collection write
+options. The score uses native 32-bit floating-point precision.
+
 ```elixir
 # Build documents
 doc =

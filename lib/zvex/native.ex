@@ -77,6 +77,7 @@ defmodule Zvex.Native do
       collection_upsert: [:dirty_cpu, arity: 2],
       collection_upsert_with_results: [:dirty_cpu, arity: 2],
       doc_deserialize: [:dirty_cpu, arity: 1],
+      doc_deserialize_with_types: [:dirty_cpu, arity: 2],
       doc_detail_string: 1,
       doc_memory_usage: 1,
       doc_serialize: [:dirty_cpu, arity: 1],

@@ -105,6 +105,51 @@ fn set_string_array(doc: *zvec.zvec_doc_t, name: [*:0]const u8, value: beam.term
     return zvec.zvec_doc_add_field_by_value(doc, name, zvec.ZVEC_DATA_TYPE_ARRAY_STRING, @ptrCast(ptrs.ptr), size) == zvec.ZVEC_OK;
 }
 
+const numeric_arrays = .{
+    .{ zvec.ZVEC_DATA_TYPE_ARRAY_INT32, i32 },
+    .{ zvec.ZVEC_DATA_TYPE_ARRAY_INT64, i64 },
+    .{ zvec.ZVEC_DATA_TYPE_ARRAY_UINT32, u32 },
+    .{ zvec.ZVEC_DATA_TYPE_ARRAY_UINT64, u64 },
+    .{ zvec.ZVEC_DATA_TYPE_ARRAY_FLOAT, f32 },
+    .{ zvec.ZVEC_DATA_TYPE_ARRAY_DOUBLE, f64 },
+};
+
+fn set_numeric_array(comptime T: type, doc: *zvec.zvec_doc_t, name: [*:0]const u8, dt: zvec.zvec_data_type_t, value: beam.term) bool {
+    var count: c_uint = 0;
+    var bin: e.ErlNifBinary = undefined;
+    const packed_input = e.enif_inspect_binary(beam.context.env, value.v, &bin) == 1;
+    if (packed_input) {
+        if (bin.size % @sizeOf(T) != 0 or bin.size / @sizeOf(T) > std.math.maxInt(u32)) return false;
+        count = @intCast(bin.size / @sizeOf(T));
+    } else if (e.enif_get_list_length(beam.context.env, value.v, &count) == 0) return false;
+
+    const values = std.heap.c_allocator.alloc(T, @max(count, 1)) catch return false;
+    defer std.heap.c_allocator.free(values);
+    if (packed_input) {
+        @memcpy(std.mem.sliceAsBytes(values[0..count]), bin.data[0..bin.size]);
+    } else {
+        var list = value.v;
+        for (values[0..count]) |*item| {
+            var head: e.ErlNifTerm = undefined;
+            if (e.enif_get_list_cell(beam.context.env, list, &head, &list) != 1) return false;
+            const term = beam.term{ .v = head };
+            if (T == f32 or T == f64) {
+                var number: f64 = undefined;
+                if (e.enif_get_double(beam.context.env, head, &number) == 0) {
+                    number = @floatFromInt(common.get_int_from_term(i64, term) orelse return false);
+                }
+                item.* = @floatCast(number);
+            } else {
+                item.* = common.get_int_from_term(T, term) orelse return false;
+            }
+        }
+    }
+    if (T == f32 or T == f64) {
+        for (values[0..count]) |n| if (!std.math.isFinite(n)) return false;
+    }
+    return zvec.zvec_doc_add_field_by_value(doc, name, dt, values.ptr, @as(usize, count) * @sizeOf(T)) == zvec.ZVEC_OK;
+}
+
 fn set_doc_field(doc: *zvec.zvec_doc_t, name_cstr: [*:0]const u8, type_term: beam.term, value_term: beam.term) bool {
     if (common.atom_eql(type_term, "null")) {
         _ = zvec.zvec_doc_set_field_null(doc, name_cstr);
@@ -114,6 +159,9 @@ fn set_doc_field(doc: *zvec.zvec_doc_t, name_cstr: [*:0]const u8, type_term: bea
     const dt = types.atom_to_data_type(type_term) orelse return false;
 
     if (dt == zvec.ZVEC_DATA_TYPE_ARRAY_STRING) return set_string_array(doc, name_cstr, value_term);
+    inline for (numeric_arrays) |array| {
+        if (dt == array[0]) return set_numeric_array(array[1], doc, name_cstr, dt, value_term);
+    }
 
     if (dt == zvec.ZVEC_DATA_TYPE_STRING) {
         var str_buf: [65536]u8 = undefined;
@@ -353,8 +401,18 @@ fn extract_as(doc: *const zvec.zvec_doc_t, name_term: beam.term, name_ptr: [*:0]
     var val_size: usize = 0;
     const rc = zvec.zvec_doc_get_field_value_pointer(doc, name_ptr, dt, &val_ptr, &val_size);
     if (rc != zvec.ZVEC_OK) return null;
+    if (val_size == 0) return beam.make(.{ name_term, types.data_type_to_atom(dt), beam.make("", .{}) }, .{});
     const vp = val_ptr orelse return null;
     return beam.make(.{ name_term, types.data_type_to_atom(dt), extract_typed_value(dt, vp, val_size) }, .{});
+}
+
+fn extract_numeric_array(comptime T: type, doc: *const zvec.zvec_doc_t, name: [*:0]const u8, dt: zvec.zvec_data_type_t) ?beam.term {
+    var ptr: ?*const anyopaque = null;
+    var size: usize = 0;
+    if (zvec.zvec_doc_get_field_value_pointer(doc, name, dt, &ptr, &size) != zvec.ZVEC_OK) return null;
+    if (size == 0) return beam.make_empty_list(.{});
+    const values: [*]const T = @ptrCast(@alignCast(ptr orelse return null));
+    return beam.make(values[0 .. size / @sizeOf(T)], .{ .as = .list });
 }
 
 /// STRING and BINARY (and their array forms) share native storage.
@@ -388,17 +446,24 @@ pub fn load_schema(ptr: *zvec.zvec_collection_t) ?*zvec.zvec_collection_schema_t
     return schema;
 }
 
-fn extract_field_value(doc: *const zvec.zvec_doc_t, name_ptr: [*:0]const u8, schema: ?*const zvec.zvec_collection_schema_t) beam.term {
-    const name_len = std.mem.len(name_ptr);
-    const name_term = beam.make(@as([*]const u8, @ptrCast(name_ptr))[0..name_len], .{});
-
+fn extract_field_value(doc: *const zvec.zvec_doc_t, name_ptr: [*:0]const u8, name_term: beam.term, declared: ?zvec.zvec_data_type_t) beam.term {
     if (zvec.zvec_doc_is_field_null(doc, name_ptr)) {
         return beam.make(.{ name_term, beam.make(.null, .{}), beam.make(.nil, .{}) }, .{});
     }
 
-    const declared = field_type(schema, name_ptr);
     if (declared == zvec.ZVEC_DATA_TYPE_BINARY) {
         if (extract_as(doc, name_term, name_ptr, zvec.ZVEC_DATA_TYPE_BINARY)) |term| return term;
+    }
+
+    // Without a schema, unsigned and floating arrays are indistinguishable from vectors.
+    inline for (numeric_arrays) |array| {
+        const dt = array[0];
+        const T = array[1];
+        if (declared == dt or (declared == null and (T == i32 or T == i64))) {
+            if (extract_numeric_array(T, doc, name_ptr, dt)) |values| {
+                return beam.make(.{ name_term, types.data_type_to_atom(dt), values }, .{});
+            }
+        }
     }
 
     if (declared != zvec.ZVEC_DATA_TYPE_ARRAY_STRING) {
@@ -441,12 +506,9 @@ fn extract_pk(doc: *const zvec.zvec_doc_t) beam.term {
     return beam.make(pk[0..pk.len], .{});
 }
 
-/// Converts `doc` to `%{pk, fields}`. With `schema`, binary fields keep their
-/// type; without it (a deserialized doc) they read back as strings. Returns
-/// null when zvec cannot list the doc's fields (its last error is set), so
-/// callers report an error instead of a doc with fields silently missing.
-pub fn extract_doc_to_term(doc: *const zvec.zvec_doc_t, schema: ?*const zvec.zvec_collection_schema_t) ?beam.term {
-    const pk_term = extract_pk(doc);
+/// Collection reads use the native schema. Standalone deserialization can
+/// supply a name-to-type map without constructing a native collection.
+fn extract_fields(doc: *const zvec.zvec_doc_t, schema: ?*const zvec.zvec_collection_schema_t, hints: ?beam.term) ?beam.term {
     var field_names: [*c][*c]u8 = undefined;
     var field_count: usize = 0;
     const names_rc = zvec.zvec_doc_get_field_names(doc, @ptrCast(&field_names), &field_count);
@@ -458,46 +520,36 @@ pub fn extract_doc_to_term(doc: *const zvec.zvec_doc_t, schema: ?*const zvec.zve
     while (fi > 0) {
         fi -= 1;
         const fname: [*:0]const u8 = @ptrCast(field_names[fi]);
-        const entry = extract_field_value(doc, fname, schema);
+        const name = beam.make(fname[0..std.mem.len(fname)], .{});
+        var declared = field_type(schema, fname);
+        if (hints) |map| {
+            var value: e.ErlNifTerm = undefined;
+            if (e.enif_get_map_value(beam.context.env, map.v, name.v, &value) == 1) {
+                declared = types.atom_to_data_type(.{ .v = value });
+            }
+        }
+        const entry = extract_field_value(doc, fname, name, declared);
         fields_list = beam.make_list_cell(entry, fields_list, .{});
     }
 
     zvec.zvec_free_str_array(@ptrCast(field_names), field_count);
+    return fields_list;
+}
 
+pub fn extract_doc_to_term(doc: *const zvec.zvec_doc_t, schema: ?*const zvec.zvec_collection_schema_t) ?beam.term {
     return beam.make(.{
-        .pk = pk_term,
-        .fields = fields_list,
+        .pk = extract_pk(doc),
+        .fields = extract_fields(doc, schema, null) orelse return null,
     }, .{});
 }
 
 /// Like `extract_doc_to_term`, plus `score` and `doc_id`.
 pub fn extract_query_result_to_term(doc: *const zvec.zvec_doc_t, schema: ?*const zvec.zvec_collection_schema_t) ?beam.term {
-    const pk_term = extract_pk(doc);
-    const score: f64 = @floatCast(zvec.zvec_doc_get_score(doc));
-    const doc_id: u64 = zvec.zvec_doc_get_doc_id(doc);
-
-    var field_names: [*c][*c]u8 = undefined;
-    var field_count: usize = 0;
-    const names_rc = zvec.zvec_doc_get_field_names(doc, @ptrCast(&field_names), &field_count);
-
-    if (names_rc != zvec.ZVEC_OK) return null;
-
-    var fields_list = beam.make_empty_list(.{});
-    var fi: usize = field_count;
-    while (fi > 0) {
-        fi -= 1;
-        const fname: [*:0]const u8 = @ptrCast(field_names[fi]);
-        const entry = extract_field_value(doc, fname, schema);
-        fields_list = beam.make_list_cell(entry, fields_list, .{});
-    }
-
-    zvec.zvec_free_str_array(@ptrCast(field_names), field_count);
-
     return beam.make(.{
-        .pk = pk_term,
-        .score = score,
-        .doc_id = doc_id,
-        .fields = fields_list,
+        .pk = extract_pk(doc),
+        .score = @as(f64, zvec.zvec_doc_get_score(doc)),
+        .doc_id = zvec.zvec_doc_get_doc_id(doc),
+        .fields = extract_fields(doc, schema, null) orelse return null,
     }, .{});
 }
 
@@ -526,12 +578,38 @@ pub fn make_write_results_list(results: [*c]zvec.zvec_write_result_t, count: usi
     return list;
 }
 
+/// zvec 0.9.0 casts directly to C++ Operator. Its wire order swaps UPDATE
+/// and UPSERT relative to c_api.h (src/include/zvec/db/type.h:98).
+const operators = .{ .insert, .upsert, .update, .delete };
+
+fn set_metadata(doc: *zvec.zvec_doc_t, map: beam.term) ?beam.term {
+    if (common.get_map_value(map, "doc_id")) |term| {
+        const id = common.get_int_from_term(u64, term) orelse return common.invalid_arg("doc_id must be an unsigned 64-bit integer");
+        zvec.zvec_doc_set_doc_id(doc, id);
+    }
+    switch (common.opt(f32, map, "score", 0)) {
+        .ok => |score| zvec.zvec_doc_set_score(doc, score),
+        .err => |err| return err,
+    }
+    if (common.get_map_value(map, "operator")) |term| {
+        inline for (operators, 0..) |op, code| {
+            if (common.atom_eql(term, @tagName(op))) {
+                zvec.zvec_doc_set_operator(doc, code);
+                return null;
+            }
+        }
+        return common.invalid_arg("invalid document operator");
+    }
+    return null;
+}
+
 pub fn doc_serialize(native_map: beam.term) beam.term {
     const doc = build_doc_from_native_map(native_map) orelse
         return beam.make(.{ .@"error", .{ beam.make(.invalid_argument, .{}), "failed to build document" } }, .{});
     defer zvec.zvec_doc_destroy(doc);
 
     zvec.zvec_clear_error();
+    if (set_metadata(doc, native_map)) |err| return err;
     var data: [*c]u8 = null;
     var size: usize = 0;
     const rc = zvec.zvec_doc_serialize(doc, @ptrCast(&data), &size);
@@ -551,6 +629,14 @@ pub fn doc_serialize(native_map: beam.term) beam.term {
 }
 
 pub fn doc_deserialize(binary: beam.term) beam.term {
+    return deserialize(binary, null);
+}
+
+pub fn doc_deserialize_with_types(binary: beam.term, hints: beam.term) beam.term {
+    return deserialize(binary, hints);
+}
+
+fn deserialize(binary: beam.term, hints: ?beam.term) beam.term {
     var bin: e.ErlNifBinary = undefined;
     if (e.enif_inspect_binary(beam.context.env, binary.v, &bin) == 0) {
         return beam.make(.{ .@"error", .{ beam.make(.invalid_argument, .{}), "expected binary" } }, .{});
@@ -578,7 +664,18 @@ pub fn doc_deserialize(binary: beam.term) beam.term {
         return beam.make(.{ .@"error", .{ beam.make(.internal_error, .{}), "deserialize returned null doc" } }, .{});
 
     defer zvec.zvec_doc_destroy(doc_ptr);
-    const result = extract_doc_to_term(doc_ptr, null) orelse return common.make_error_result(zvec.ZVEC_ERROR_INTERNAL_ERROR);
+    const fields = extract_fields(doc_ptr, null, hints) orelse return common.make_error_result(zvec.ZVEC_ERROR_INTERNAL_ERROR);
+    const code = zvec.zvec_doc_get_operator(doc_ptr);
+    const operator = inline for (operators, 0..) |op, i| {
+        if (code == i) break beam.make(op, .{});
+    } else return common.invalid_arg("invalid document operator");
+    const result = beam.make(.{
+        .pk = extract_pk(doc_ptr),
+        .fields = fields,
+        .doc_id = zvec.zvec_doc_get_doc_id(doc_ptr),
+        .score = @as(f64, zvec.zvec_doc_get_score(doc_ptr)),
+        .operator = operator,
+    }, .{});
 
     return beam.make(.{ .ok, result }, .{});
 }

@@ -40,6 +40,18 @@ defmodule Zvex.DocumentIntegrationTest do
     %{collection: coll}
   end
 
+  test "serialized metadata cannot override an explicit insert", %{test_dir: dir} do
+    coll = Collection.create!(Path.join(dir, "metadata"), test_schema())
+    on_exit(fn -> Collection.close(coll) end)
+    doc = build_doc("one", [1.0, 2.0, 3.0, 4.0])
+    tagged = %{doc | operator: :delete, doc_id: 999, score: 0.75}
+    restored = tagged |> Document.serialize!() |> Document.deserialize!()
+    assert restored.operator == :delete
+    assert Document.to_native_maps(restored) == Document.to_native_maps(doc)
+    assert {:ok, %{success: 1}} = Collection.insert(coll, restored)
+    assert {:ok, [%Document{pk: "one"}]} = Collection.fetch(coll, ["one"])
+  end
+
   describe "insert + fetch round-trip" do
     setup [:create_collection]
 
@@ -51,6 +63,44 @@ defmodule Zvex.DocumentIntegrationTest do
       assert {:ok, [fetched]} = Collection.fetch(coll, ["doc-1"])
       assert %Document{pk: "doc-1"} = fetched
       assert {"title", {:string, "Hello"}} in Enum.to_list(fetched.fields)
+    end
+  end
+
+  test "numeric lists retain their types alongside a dense vector on every read path", %{
+    test_dir: dir
+  } do
+    arrays = [
+      {"ints", :array_int32, [-2_147_483_648, 0, 2_147_483_647]},
+      {"longs", :array_int64, [-9_000_000_000, 42]},
+      {"uints", :array_uint32, [0, 4_294_967_295]},
+      {"ulongs", :array_uint64, [0, 18_446_744_073_709_551_615]},
+      {"floats", :array_float, [1.5, -0.5]},
+      {"doubles", :array_double, [1.25, 2.5]},
+      {"empty", :array_float, []}
+    ]
+
+    base = Schema.add_index(test_schema(), "embedding", type: :hnsw, metric: :l2)
+
+    schema =
+      Enum.reduce(arrays, base, fn {name, type, _}, acc -> Schema.add_field(acc, name, type) end)
+
+    coll = Collection.create!(Path.join(dir, "numeric"), schema)
+    on_exit(fn -> Collection.close(coll) end)
+    vec = [1.0, 2.0, 3.0, 4.0]
+
+    doc =
+      Enum.reduce(arrays, build_doc("one", vec), fn {name, type, values}, acc ->
+        Document.put(acc, name, values, type)
+      end)
+
+    assert {:ok, %{success: 1}} = Collection.insert(coll, doc)
+    assert {:ok, [fetched]} = Collection.fetch(coll, ["one"])
+    [streamed] = Enum.to_list(Collection.stream!(coll))
+    query = Zvex.Query.new() |> Zvex.Query.field("embedding") |> Zvex.Query.vector(vec)
+    assert {:ok, [result]} = Zvex.Query.execute(query, coll)
+
+    for item <- [fetched, streamed, result], {name, type, values} <- arrays do
+      assert item.fields[name] == {type, values}
     end
   end
 

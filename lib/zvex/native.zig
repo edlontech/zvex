@@ -101,5 +101,6 @@ pub const iterator_next = iterator.iterator_next;
 pub const iterator_close = iterator.iterator_close;
 pub const doc_serialize = document.doc_serialize;
 pub const doc_deserialize = document.doc_deserialize;
+pub const doc_deserialize_with_types = document.doc_deserialize_with_types;
 pub const doc_memory_usage = document.doc_memory_usage;
 pub const doc_detail_string = document.doc_detail_string;

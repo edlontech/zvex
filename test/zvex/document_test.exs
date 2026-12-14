@@ -360,6 +360,11 @@ defmodule Zvex.DocumentTest do
       assert result.fields == doc.fields
     end
 
+    test "merge/2 keeps the first document's serialization metadata" do
+      first = %Document{doc_id: 7, score: 0.5, operator: :upsert}
+      assert Document.merge(first, %Document{operator: :delete}) == first
+    end
+
     test "merge/2 combines fields from both documents" do
       doc1 = Document.new() |> Document.put("name", "Alice")
       doc2 = Document.new() |> Document.put("age", 30)
