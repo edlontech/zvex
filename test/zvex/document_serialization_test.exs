@@ -26,6 +26,23 @@ defmodule Zvex.DocumentSerializationTest do
       assert Document.to_map(restored)["age"] == 30
     end
 
+    test "round-trips string lists including empty strings and empty lists" do
+      doc =
+        Document.new()
+        |> Document.put("tags", ["a", "", "café", "a"], :array_string)
+        |> Document.put("empty", [], :array_string)
+
+      assert {:ok, binary} = Document.serialize(doc)
+      assert {:ok, ^doc} = Document.deserialize(binary)
+    end
+
+    test "rejects malformed string arrays rather than splitting or truncating them" do
+      for value <- [["a\0b"], ["a", 1], ["a" | "b"], "raw"] do
+        doc = Document.put(Document.new(), "tags", value, :array_string)
+        assert {:error, %Zvex.Error.Invalid.Argument{}} = Document.serialize(doc)
+      end
+    end
+
     test "round-trip with float and boolean fields" do
       doc =
         Document.new()

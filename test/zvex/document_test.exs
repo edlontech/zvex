@@ -289,6 +289,19 @@ defmodule Zvex.DocumentTest do
       assert Document.fields(Document.new()) == []
     end
 
+    test "field count includes nulls but only non-null fields have values" do
+      doc =
+        Document.new()
+        |> Document.put_pk("one")
+        |> Document.put_null("empty")
+        |> Document.put("enabled", false)
+
+      assert Document.field_count(doc) == 2
+      assert Document.has_field_value?(doc, "enabled")
+      refute Document.has_field_value?(doc, "empty")
+      refute Document.has_field_value?(doc, "missing")
+    end
+
     test "has_field?/2 returns true for existing field" do
       doc = Document.new() |> Document.put("name", "Alice")
       assert Document.has_field?(doc, "name")

@@ -45,9 +45,18 @@ defmodule Zvex.Document do
   @spec fields(t()) :: [String.t()]
   def fields(%__MODULE__{fields: fields}), do: Map.keys(fields)
 
+  @doc "Counts fields, including explicit nulls but not the separate primary key."
+  @spec field_count(t()) :: non_neg_integer()
+  def field_count(%__MODULE__{fields: fields}), do: map_size(fields)
+
   @doc "Returns `true` if the document contains a field named `field`."
   @spec has_field?(t(), String.t()) :: boolean()
   def has_field?(%__MODULE__{fields: fields}, field), do: Map.has_key?(fields, field)
+
+  @doc "Returns `true` if the field exists and its value is not `nil`."
+  @spec has_field_value?(t(), String.t()) :: boolean()
+  def has_field_value?(%__MODULE__{fields: fields}, field),
+    do: match?({_, value} when not is_nil(value), Map.get(fields, field))
 
   @doc "Returns `true` if the field exists and its value is `nil`."
   @spec field_null?(t(), String.t()) :: boolean()
@@ -122,7 +131,12 @@ defmodule Zvex.Document do
     raise ArgumentError, "unsupported type for value: #{inspect(value)}"
   end
 
-  @doc "Sets a field with an explicit `type` atom, bypassing automatic type inference."
+  @doc """
+  Sets a field with an explicit `type` atom, bypassing automatic type inference.
+
+  For `:array_string`, pass a list of binaries without NUL bytes, for example
+  `Document.put(doc, "tags", ["red", "blue"], :array_string)`.
+  """
   @spec put(t(), String.t(), term(), atom()) :: t()
   def put(%__MODULE__{} = doc, field, value, type) when is_atom(type) do
     %{doc | fields: Map.put(doc.fields, field, {type, value})}

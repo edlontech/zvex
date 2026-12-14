@@ -54,6 +54,33 @@ defmodule Zvex.DocumentIntegrationTest do
     end
   end
 
+  test "string arrays survive fetch, query and streaming", %{test_dir: dir} do
+    schema =
+      test_schema()
+      |> Schema.add_index("embedding", type: :hnsw, metric: :l2)
+      |> Schema.add_field("tags", :array_string)
+
+    coll = Collection.create!(Path.join(dir, "tags"), schema)
+    on_exit(fn -> Collection.close(coll) end)
+    vec = [1.0, 2.0, 3.0, 4.0]
+    tags = ["abc", "def"]
+    doc = build_doc("one", vec) |> Document.put("tags", tags, :array_string)
+    assert {:ok, %{success: 1}} = Collection.insert(coll, doc)
+    assert {:ok, [fetched]} = Collection.fetch(coll, ["one"])
+    [streamed] = Enum.to_list(Collection.stream!(coll))
+
+    assert {:ok, [result]} =
+             Zvex.Query.new()
+             |> Zvex.Query.field("embedding")
+             |> Zvex.Query.vector(vec)
+             |> Zvex.Query.execute(coll)
+
+    for item <- [fetched, streamed, result] do
+      assert item.pk == "one"
+      assert item.fields["tags"] == {:array_string, tags}
+    end
+  end
+
   describe "binary fields" do
     test "read back as binary with every byte, via fetch, query and stream", %{
       test_dir: test_dir
