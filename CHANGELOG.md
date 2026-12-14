@@ -1,5 +1,43 @@
 # Changelog
 
+## [0.5.0-rc.1](https://github.com/edlontech/zvex/compare/zvex-v0.5.0-rc.0...zvex-v0.5.0-rc.1) (2026-12-14)
+
+
+### ⚠ BREAKING CHANGES
+
+* **index:** quantize :rabitq is only accepted on :ivf_rabitq indexes, and :ivf_rabitq only accepts quantize :rabitq. Query param options (hnsw, ivf, flat, ivf_rabitq, vamana, diskann) with the wrong type now return Invalid.Argument instead of falling back to defaults, and integer radius/scale_factor values are now applied instead of ignored. Collection.schema/1 now reports quantize: :rabitq for :ivf_rabitq indexes and enable_rotate for the other vector indexes.
+* **index:** new HNSW/IVF indexes created without m, ef_construction, n_list or n_iters now use zvec's defaults (50, 500, 1024, 10) instead of 16, 200, 128, 10; wrong-type index options and unknown metric/quantize atoms now return Invalid.Argument instead of being ignored.
+
+### Features
+
+* **collection:** add stream!/2 for snapshot scans ([f51e6b2](https://github.com/edlontech/zvex/commit/f51e6b20d57afc0d44c641ca0870b92347001dab))
+* **config:** add fts_brute_force_by_keys_ratio ([ef500dd](https://github.com/edlontech/zvex/commit/ef500dd5a3b694ece83471709cfebc93cc7cb47c))
+* **config:** support file logging ([b19315d](https://github.com/edlontech/zvex/commit/b19315dff61b33f0f0bcaa309af7ce4e34c8c3d7))
+* **document:** support numeric arrays and round-trip serialization metadata ([63af781](https://github.com/edlontech/zvex/commit/63af78177aa6cf6b5e55d63b06a43bb07ce39b27))
+* **document:** support string array round trips and field introspection ([291f02c](https://github.com/edlontech/zvex/commit/291f02c0241378ca4b4087f6789d0a35e5f6a58c))
+* **index:** add IVF-RaBitQ, Vamana and DiskANN index types ([c0681b6](https://github.com/edlontech/zvex/commit/c0681b6b5e2d4e800310ab6fe67f277e725e518d))
+* **index:** add PQ quantizer and enable_rotate ([e2c25c6](https://github.com/edlontech/zvex/commit/e2c25c640f6d5502886736c121a1808a52936936))
+* **index:** use zvec's default vector index params and reject bad option types ([84cb95b](https://github.com/edlontech/zvex/commit/84cb95baeb19892896ed954d91f57de572f7da71))
+* **native:** add document iterator resource and block close while iterators are open ([abee06e](https://github.com/edlontech/zvex/commit/abee06e9ccc37c6f5834fc96dceb001231368189))
+* **query:** add full-text search ([536e3a5](https://github.com/edlontech/zvex/commit/536e3a599f0c25b056b8f4e09633e6ceeb6644ba))
+* **query:** add group-by vector search ([89f4c88](https://github.com/edlontech/zvex/commit/89f4c88303c41be49af47599cb873e3d00660b4f))
+* **query:** add ivf_rabitq, vamana and diskann query params ([3bea149](https://github.com/edlontech/zvex/commit/3bea149c60633507ecc82c53182d69997a68097d))
+* **query:** add text sub-queries for hybrid search ([f7a8d37](https://github.com/edlontech/zvex/commit/f7a8d376b1ccbc98e369ae997a8feda1f8f09bf3))
+* **query:** add Zvex.GroupByQuery builder ([38a7aa0](https://github.com/edlontech/zvex/commit/38a7aa01eeac55e19c6e81016b197c92abc14dba))
+* **schema:** add fts index type ([c51975b](https://github.com/edlontech/zvex/commit/c51975bd63de40c67aaea7796d93dafdabb1a083))
+* **schema:** add immutable edits, field introspection and native validation ([9f1684e](https://github.com/edlontech/zvex/commit/9f1684ec2dce505072ff3af44231e764b4cb61e2))
+
+
+### Bug Fixes
+
+* **document:** decode binary fields by schema type without truncation ([882d512](https://github.com/edlontech/zvex/commit/882d5128d946496174b0795dfa6ba249738ce253))
+* **fts:** bound fts ratio and reject NUL bytes in filter names ([c499155](https://github.com/edlontech/zvex/commit/c49915511834cb5d535027de73f1eb137872a91c))
+* **index:** reject mismatched quantizers and unknown pq keys ([8b9420b](https://github.com/edlontech/zvex/commit/8b9420b48753ee848132d7036e91271b990e01be))
+* **native:** reject malformed params, include flags and output fields in queries ([6cb85df](https://github.com/edlontech/zvex/commit/6cb85df98c837def5dfd7182ec268fae13e28d9e))
+* **native:** reject NUL bytes in keys and field names, report unreadable docs ([51a451b](https://github.com/edlontech/zvex/commit/51a451b7da721470bd45e29e5f14d6ed1641cfd1))
+* **query:** default hnsw ef to 300 so optimized HNSW indexes accept params ([53c1a49](https://github.com/edlontech/zvex/commit/53c1a494156f98c043e3cab1eee8661a1d3a4bbe))
+* **query:** send real FLAT query params from flat/2 ([b5b2305](https://github.com/edlontech/zvex/commit/b5b2305da5ed36b07b9368c8638493bf7a977727))
+
 ## [0.5.0-rc.0](https://github.com/edlontech/zvex/compare/zvex-v0.4.8...zvex-v0.5.0-rc.0) (2026-12-09)
 
 
