@@ -103,7 +103,7 @@ Zvex.shutdown!()
 # Default configuration
 Zvex.initialize!()
 
-# Custom configuration
+# Or initialize with a custom configuration instead
 config =
   Zvex.Config.new()
   |> Zvex.Config.memory_limit(1_073_741_824)
@@ -113,6 +113,17 @@ config =
 
 Zvex.initialize!(config)
 ```
+
+For file logging, replace the `:console` step with:
+
+```elixir
+|> Zvex.Config.log(:file, dir: "./logs", basename: "zvec.log", level: :warn,
+  file_size: 2048, overdue_days: 7)
+```
+
+These are the defaults for `:file`. File size is in MB and must exceed 128.
+Retention must be at least one day. Choose the logger on the first initialization
+of the BEAM instance. `Zvex.shutdown/0` does not reset zvec's configuration.
 
 ### Schema Definition
 

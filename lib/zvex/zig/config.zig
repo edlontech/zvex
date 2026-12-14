@@ -12,6 +12,17 @@ fn create_log_config(log_map: beam.term) ?*zvec.zvec_log_config_t {
         return zvec.zvec_config_log_create_console(level);
     }
 
+    if (common.atom_eql(type_term, "file")) {
+        var dir_buf: [4096]u8 = undefined;
+        var basename_buf: [4096]u8 = undefined;
+        const dir = common.get_binary_as_cstr(common.get_map_value(log_map, "dir") orelse return null, &dir_buf) orelse return null;
+        const basename = common.get_binary_as_cstr(common.get_map_value(log_map, "basename") orelse return null, &basename_buf) orelse return null;
+        const file_size = common.get_int_from_term(u32, common.get_map_value(log_map, "file_size") orelse return null) orelse return null;
+        const overdue_days = common.get_int_from_term(u32, common.get_map_value(log_map, "overdue_days") orelse return null) orelse return null;
+        if (dir[0] == 0 or basename[0] == 0 or file_size <= 128 or overdue_days == 0) return null;
+        return zvec.zvec_config_log_create_file(level, dir, basename, file_size, overdue_days);
+    }
+
     return null;
 }
 

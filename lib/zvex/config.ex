@@ -20,7 +20,30 @@ defmodule Zvex.Config do
                         level: @log_level_schema |> Zoi.optional()
                       })
 
-  @log_schema Zoi.tuple({Zoi.literal(:console), @console_log_schema})
+  @file_log_defaults %{
+    level: :warn,
+    dir: "./logs",
+    basename: "zvec.log",
+    file_size: 2048,
+    overdue_days: 7
+  }
+
+  @log_path_schema Zoi.string() |> Zoi.regex(~r/\A[^\x00]{1,4095}\z/)
+  @file_log_schema Zoi.map(
+                     %{
+                       level: @log_level_schema,
+                       dir: @log_path_schema,
+                       basename: @log_path_schema,
+                       file_size: Zoi.integer() |> Zoi.gt(128) |> Zoi.lte(0xFFFF_FFFF),
+                       overdue_days: Zoi.integer() |> Zoi.positive() |> Zoi.lte(0xFFFF_FFFF)
+                     },
+                     unrecognized_keys: :error
+                   )
+
+  @log_schema Zoi.union([
+                Zoi.tuple({Zoi.literal(:console), @console_log_schema}),
+                Zoi.tuple({Zoi.literal(:file), @file_log_schema})
+              ])
 
   @schema Zoi.struct(__MODULE__, %{
             memory_limit: Zoi.integer() |> Zoi.positive() |> Zoi.nullish(),
@@ -74,15 +97,33 @@ defmodule Zvex.Config do
     do: %{config | fts_brute_force_by_keys_ratio: ratio}
 
   @doc """
-  Configures console logging for the zvec engine.
+  Configures `:console` or `:file` logging for the zvec engine.
+
+  Set the logger before the first call to `Zvex.initialize/1`. Calling
+  `Zvex.shutdown/0` does not reset the engine's logging configuration.
 
   ## Options
 
-  - `:level` — minimum log level: `:debug`, `:info`, `:warn`, `:error`, or `:fatal`.
+  - `:level` - minimum level: `:debug`, `:info`, `:warn`, `:error`, or `:fatal`.
+    Defaults to `:info` for `:console` and `:warn` for `:file`.
+
+  ## File options
+
+  `:dir` and `:basename` must each contain 1 to 4095 bytes, without NUL bytes.
+
+  - `:dir` - log directory (default `"./logs"`).
+  - `:basename` - log file base name (default `"zvec.log"`).
+  - `:file_size` - maximum size in MB, greater than 128 (default `2048`).
+  - `:overdue_days` - days to retain log files, greater than zero (default `7`).
   """
-  @spec log(t(), :console, keyword()) :: t()
-  def log(%__MODULE__{} = config, :console, opts \\ []),
+  @spec log(t(), :console | :file, keyword()) :: t()
+  def log(config, type, opts \\ [])
+
+  def log(%__MODULE__{} = config, :console, opts),
     do: %{config | log: {:console, Map.new(opts)}}
+
+  def log(%__MODULE__{} = config, :file, opts),
+    do: %{config | log: {:file, Map.merge(@file_log_defaults, Map.new(opts))}}
 
   @doc "Validates the configuration using the Zoi schema. Returns `{:ok, config}` or an error."
   @spec validate(t()) :: {:ok, t()} | {:error, Zvex.Error.t()}

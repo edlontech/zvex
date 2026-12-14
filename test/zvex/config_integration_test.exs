@@ -33,6 +33,25 @@ defmodule Zvex.ConfigIntegrationTest do
       assert :ok = Zvex.initialize(config)
     end
 
+    @tag :tmp_dir
+    test "file logging creates the requested directory on first native init", %{tmp_dir: tmp} do
+      # zvec consumes its one initialization attempt even if native validation fails.
+      dir = Path.join(tmp, "logs")
+
+      script = """
+      [dir] = System.argv()
+      config = Zvex.Config.new() |> Zvex.Config.log(:file, dir: dir, file_size: 128)
+      {:error, %Zvex.Error.Invalid.Argument{}} = Zvex.initialize(config)
+      :ok = Zvex.initialize(Zvex.Config.log(config, :file, dir: dir, file_size: 129, overdue_days: 1))
+      :ok = Zvex.shutdown()
+      """
+
+      args = ["-pa", Path.join(Mix.Project.build_path(), "lib/*/ebin"), "-e", script, "--", dir]
+      {output, status} = System.cmd("elixir", args, stderr_to_stdout: true)
+      assert status == 0, output
+      assert File.dir?(dir)
+    end
+
     test "initializes with fts_brute_force_by_keys_ratio" do
       config = Config.new() |> Config.fts_brute_force_by_keys_ratio(0.1)
       assert :ok = Zvex.initialize(config)

@@ -47,6 +47,25 @@ defmodule Zvex.ConfigTest do
       assert config.log == {:console, %{level: :warn}}
     end
 
+    test "file logging uses zvec defaults and accepts overrides" do
+      config = Config.new() |> Config.log(:file)
+      assert {:ok, ^config} = Config.validate(config)
+
+      assert Config.to_native_map(config).log == %{
+               type: :file,
+               level: :warn,
+               dir: "./logs",
+               basename: "zvec.log",
+               file_size: 2048,
+               overdue_days: 7
+             }
+
+      opts = [level: :debug, dir: "log", basename: "app", file_size: 129, overdue_days: 1]
+      custom = Config.log(config, :file, opts)
+      assert {:ok, ^custom} = Config.validate(custom)
+      assert Config.to_native_map(custom).log == Map.new([type: :file] ++ opts)
+    end
+
     test "log/3 called twice replaces previous config" do
       config =
         Config.new()
@@ -107,6 +126,25 @@ defmodule Zvex.ConfigTest do
 
       for bad <- [-0.1, 1.5, 1] do
         config = Config.new() |> Config.fts_brute_force_by_keys_ratio(bad)
+        assert {:error, %Zvex.Error.Invalid.Argument{}} = Config.validate(config)
+      end
+    end
+
+    test "rejects invalid file options before native initialization" do
+      for {key, value} <- [
+            dir: "",
+            dir: "log\0s",
+            basename: "",
+            basename: "app\0.log",
+            basename: String.duplicate("x", 4096),
+            file_size: 128,
+            file_size: 4_294_967_296,
+            overdue_days: 0,
+            overdue_days: 4_294_967_296,
+            level: :bogus,
+            file_sze: 512
+          ] do
+        config = Config.new() |> Config.log(:file, [{key, value}])
         assert {:error, %Zvex.Error.Invalid.Argument{}} = Config.validate(config)
       end
     end
