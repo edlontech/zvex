@@ -28,15 +28,15 @@ jobs:
       matrix:
         include:
           - target: x86_64-linux-gnu
-            runner: ubuntu-24.04
+            runner: ubuntu-26.04
             shared_lib: libzvec_c_api.so
             nif_ext: so
           - target: aarch64-linux-gnu
-            runner: ubuntu-22.04-arm
+            runner: ubuntu-26.04-arm
             shared_lib: libzvec_c_api.so
             nif_ext: so
           - target: aarch64-macos-none
-            runner: macos-14
+            runner: macos-15
             shared_lib: libzvec_c_api.dylib
             nif_ext: so
 
