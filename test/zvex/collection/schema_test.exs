@@ -92,6 +92,47 @@ defmodule Zvex.Collection.SchemaTest do
     end
   end
 
+  test "edits preserve field order, unchanged options and the original schema" do
+    original =
+      minimal_schema()
+      |> Schema.add_field("old", :int32, nullable: true)
+      |> Schema.add_field("emb", :vector_fp32, dimension: 4)
+      |> Schema.add_field("unused", :string)
+
+    edited =
+      original
+      |> Schema.rename("products")
+      |> Schema.alter_field("old", name: "price", data_type: :double)
+      |> Schema.alter_field("emb", dimension: 8, nullable: true)
+      |> Schema.add_index("price", type: :invert)
+      |> Schema.add_index("emb", type: :flat, metric: :l2)
+      |> Schema.drop_field("unused")
+
+    assert edited.name == "products"
+    assert Enum.map(Schema.fields(edited), & &1.name) == ["id", "price", "emb"]
+    assert [%{name: "id"}, %{name: "price"}] = Schema.fields(edited, :forward)
+
+    assert [%{name: "price", data_type: :double, nullable: true}] =
+             Schema.fields(edited, :indexed)
+
+    assert %{name: "emb", dimension: 8, nullable: true} = Schema.field(edited, "emb", :vector)
+    assert is_nil(Schema.field(edited, "emb", :forward))
+    assert is_nil(Schema.field(edited, "old"))
+    assert Schema.field(original, "old").data_type == :int32
+    assert [] == edited |> Schema.drop_index("price") |> Schema.fields(:indexed)
+  end
+
+  test "edits reject unknown targets and preserve primary key restrictions" do
+    schema = minimal_schema() |> Schema.alter_field("id", nullable: true)
+    refute Schema.field(schema, "id").nullable
+    assert_raise ArgumentError, fn -> Schema.alter_field(schema, "id", typo: true) end
+    assert_raise ArgumentError, fn -> Schema.drop_field(schema, "missing") end
+    assert_raise ArgumentError, fn -> Schema.add_index(schema, "missing", type: :invert) end
+
+    assert {:error, %Zvex.Error.Invalid.Argument{}} =
+             schema |> Schema.drop_field("id") |> Schema.validate()
+  end
+
   describe "max_doc_count_per_segment/2" do
     test "sets the value" do
       schema = Schema.new("test") |> Schema.max_doc_count_per_segment(10_000)

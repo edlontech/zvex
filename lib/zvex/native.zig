@@ -64,6 +64,9 @@ pub fn is_initialized() bool {
 }
 
 pub const initialize_with_config = config.initialize_with_config;
+pub const schema_validate = schema.schema_validate;
+pub const field_schema_info = schema.field_schema_info;
+pub const field_schema_validate = schema.field_schema_validate;
 pub const collection_create_and_open = schema.collection_create_and_open;
 pub const collection_open = schema.collection_open;
 pub const collection_get_schema = schema.collection_get_schema;

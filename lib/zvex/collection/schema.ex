@@ -2,8 +2,9 @@ defmodule Zvex.Collection.Schema do
   @moduledoc """
   Schema builder for zvec collections.
 
-  Pure Elixir struct -- no NIF resources held during building.
-  Materialized into C objects at `Zvex.Collection.create/3` time.
+  Building and editing return new Elixir structs. They never modify an open
+  collection. Edits by field name raise `ArgumentError` for a missing field.
+  Use `validate/1` to check the finished definition before creation.
 
   ## Example
 
@@ -107,6 +108,68 @@ defmodule Zvex.Collection.Schema do
     %{schema | fields: schema.fields ++ [field]}
   end
 
+  @doc "Changes the collection name in the schema."
+  @spec rename(t(), String.t()) :: t()
+  def rename(%__MODULE__{} = schema, name) when is_binary(name), do: %{schema | name: name}
+
+  @doc """
+  Changes `:name`, `:data_type`, `:dimension`, `:primary_key` or `:nullable`
+  in place in the field order. Preserves unspecified options and the index.
+  Primary keys are always non-nullable.
+  """
+  @spec alter_field(t(), String.t(), keyword()) :: t()
+  def alter_field(schema, name, changes) do
+    changes = Keyword.validate!(changes, [:name, :data_type, :dimension, :primary_key, :nullable])
+
+    update_field(schema, name, fn field ->
+      updated = Map.merge(field, Map.new(changes))
+      if updated.primary_key, do: %{updated | nullable: false}, else: updated
+    end)
+  end
+
+  @doc "Removes the named field and its index."
+  @spec drop_field(t(), String.t()) :: t()
+  def drop_field(%__MODULE__{} = schema, name) do
+    %{schema | fields: List.delete_at(schema.fields, field_position!(schema, name))}
+  end
+
+  @doc "Sets or replaces a field's index using the same options as `add_field/4`."
+  @spec add_index(t(), String.t(), keyword()) :: t()
+  def add_index(schema, name, opts),
+    do: update_field(schema, name, &%{&1 | index: IndexParams.from_opts(opts)})
+
+  @doc "Clears a field's index, leaving the field definition intact."
+  @spec drop_index(t(), String.t()) :: t()
+  def drop_index(schema, name), do: update_field(schema, name, &%{&1 | index: nil})
+
+  defp update_field(%__MODULE__{} = schema, name, fun) do
+    %{schema | fields: List.update_at(schema.fields, field_position!(schema, name), fun)}
+  end
+
+  defp field_position!(schema, name) do
+    Enum.find_index(schema.fields, &(&1.name == name)) ||
+      raise ArgumentError, "unknown field: #{inspect(name)}"
+  end
+
+  @typedoc "Field categories match `Zvex.Collection.field_names/2`."
+  @type category :: :all | :forward | :indexed | :vector
+
+  @doc """
+  Lists fields in definition order. `:forward` selects non-vector fields,
+  `:indexed` selects indexed forward fields, and `:vector` includes sparse vectors.
+  """
+  @spec fields(t(), category()) :: [field()]
+  def fields(schema, category \\ :all)
+  def fields(%__MODULE__{fields: fields}, :all), do: fields
+  def fields(schema, :forward), do: Enum.filter(schema.fields, &(&1.data_type in @scalar_types))
+  def fields(schema, :vector), do: Enum.filter(schema.fields, &(&1.data_type in @vector_types))
+  def fields(schema, :indexed), do: Enum.filter(fields(schema, :forward), & &1.index)
+
+  @doc "Returns the named field or `nil` if absent from the requested category."
+  @spec field(t(), String.t(), category()) :: field() | nil
+  def field(schema, name, category \\ :all),
+    do: Enum.find(fields(schema, category), &(&1.name == name))
+
   @doc "Sets the maximum number of documents per segment. Must be a positive integer."
   @spec max_doc_count_per_segment(t(), pos_integer()) :: t()
   def max_doc_count_per_segment(%__MODULE__{} = schema, count),
@@ -134,6 +197,66 @@ defmodule Zvex.Collection.Schema do
          :ok <- validate_vector_dimensions(schema.fields),
          :ok <- validate_index_compatibility(schema.fields) do
       validate_max_doc_count(schema.max_doc_count_per_segment)
+    end
+  end
+
+  @doc """
+  Runs `validate/1` and zvec's schema checks without creating a collection.
+  This also checks engine limits, names and supported vector types.
+  """
+  @spec validate_native(t()) :: :ok | {:error, Zvex.Error.t()}
+  def validate_native(%__MODULE__{} = schema) do
+    with :ok <- validate(schema) do
+      schema |> to_native() |> Zvex.Native.schema_validate() |> Zvex.Error.from_native()
+    end
+  end
+
+  @typedoc "Element and index metadata reported by zvec for a field."
+  @type field_info :: %{
+          element_data_type: atom(),
+          element_data_size: non_neg_integer(),
+          array: boolean(),
+          vector: boolean(),
+          dense_vector: boolean(),
+          sparse_vector: boolean(),
+          has_invert_index: boolean()
+        }
+
+  @doc """
+  Returns zvec's metadata for a field from `field/2` or `fields/1`.
+  Arrays report their element type. Other fields retain their data type.
+  `:element_data_size` is in bytes and is zero for vectors and variable-size types.
+  """
+  @spec field_info(field()) :: {:ok, field_info()} | {:error, Zvex.Error.t()}
+  def field_info(field) do
+    field |> native_field() |> Zvex.Native.field_schema_info() |> Zvex.Error.from_native()
+  end
+
+  @doc "Checks one field with zvec, independently of collection and primary key rules."
+  @spec validate_field(field()) :: :ok | {:error, Zvex.Error.t()}
+  def validate_field(field) do
+    field |> native_field() |> Zvex.Native.field_schema_validate() |> Zvex.Error.from_native()
+  end
+
+  @doc false
+  @spec to_native(t()) :: map()
+  def to_native(%__MODULE__{} = schema) do
+    %{
+      name: schema.name,
+      max_doc_count_per_segment: schema.max_doc_count_per_segment,
+      fields: Enum.map(schema.fields, &native_field/1)
+    }
+  end
+
+  defp native_field(field) do
+    base = Map.take(field, [:name, :data_type, :nullable, :dimension])
+
+    case field.index do
+      nil ->
+        base
+
+      %IndexParams{} = idx ->
+        Map.put(base, :index, idx |> Map.from_struct() |> IndexParams.to_native())
     end
   end
 

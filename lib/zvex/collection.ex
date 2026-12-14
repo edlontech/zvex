@@ -58,7 +58,7 @@ defmodule Zvex.Collection do
   @spec create(String.t(), Schema.t(), keyword()) :: {:ok, t()} | {:error, Zvex.Error.t()}
   def create(path, %Schema{} = schema, opts \\ []) do
     with :ok <- Schema.validate(schema) do
-      schema_map = schema_to_native_map(schema)
+      schema_map = Schema.to_native(schema)
       opts_map = Map.new(opts)
 
       case Zvex.Native.collection_create_and_open(path, schema_map, opts_map) do
@@ -710,30 +710,6 @@ defmodule Zvex.Collection do
   end
 
   defp native!(result), do: result |> Zvex.Error.from_native() |> Zvex.Error.unwrap!()
-
-  defp schema_to_native_map(%Schema{} = schema) do
-    %{
-      name: schema.name,
-      max_doc_count_per_segment: schema.max_doc_count_per_segment,
-      fields:
-        Enum.map(schema.fields, fn field ->
-          base = %{
-            name: field.name,
-            data_type: field.data_type,
-            nullable: field.nullable,
-            dimension: field.dimension
-          }
-
-          case field.index do
-            nil ->
-              base
-
-            %IndexParams{} = idx ->
-              Map.put(base, :index, idx |> Map.from_struct() |> IndexParams.to_native())
-          end
-        end)
-    }
-  end
 
   defp native_map_to_schema(schema_map) do
     fields =

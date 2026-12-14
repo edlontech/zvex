@@ -47,6 +47,80 @@ defmodule Zvex.CollectionIntegrationTest do
     Enum.find(schema.fields, &(&1.name == name)).index
   end
 
+  describe "schema validation" do
+    test "validates edited definitions before creation and preserves them on disk", %{
+      test_dir: dir
+    } do
+      schema =
+        minimal_schema()
+        |> Schema.rename("products")
+        |> Schema.alter_field("embedding", name: "vec", dimension: 8)
+        |> Schema.add_index("vec", type: :flat, metric: :l2)
+
+      assert :ok = Schema.validate_native(schema)
+      assert :ok = Schema.validate_field(Schema.field(schema, "vec"))
+      coll = Collection.create!(collection_path(dir), schema)
+      stored = Collection.schema!(coll)
+      assert stored.name == "products"
+      assert %{dimension: 8, index: %{type: :flat}} = Schema.field(stored, "vec", :vector)
+      assert :ok = Collection.close(coll)
+    end
+
+    test "reports native field and collection errors separately from local checks" do
+      schema = minimal_schema() |> Schema.alter_field("embedding", data_type: :vector_fp64)
+      assert :ok = Schema.validate(schema)
+
+      assert {:error, %Zvex.Error.Invalid.Argument{}} =
+               Schema.validate_field(Schema.field(schema, "embedding"))
+
+      assert {:error, %Zvex.Error.Invalid.Argument{}} = Schema.validate_native(schema)
+
+      invalid = Schema.max_doc_count_per_segment(minimal_schema(), 1)
+      assert :ok = Schema.validate(invalid)
+      assert {:error, %Zvex.Error.Invalid.Argument{}} = Schema.validate_native(invalid)
+    end
+  end
+
+  test "field metadata distinguishes arrays, dense and sparse vectors and inverted indexes" do
+    schema =
+      minimal_schema()
+      |> Schema.add_field("tags", :array_int32, index: [type: :invert])
+      |> Schema.add_field("sparse", :sparse_vector_fp32, dimension: 32)
+
+    assert {:ok,
+            %{
+              array: true,
+              element_data_type: :int32,
+              element_data_size: 4,
+              has_invert_index: true,
+              vector: false
+            }} = Schema.field_info(Schema.field(schema, "tags"))
+
+    assert {:ok,
+            %{
+              vector: true,
+              dense_vector: true,
+              sparse_vector: false,
+              array: false,
+              has_invert_index: false,
+              element_data_type: :vector_fp32,
+              element_data_size: 0
+            }} =
+             Schema.field_info(Schema.field(schema, "embedding"))
+
+    assert {:ok, %{vector: true, dense_vector: false, sparse_vector: true}} =
+             Schema.field_info(Schema.field(schema, "sparse"))
+  end
+
+  test "native checks do not silently substitute defaults for malformed field options" do
+    for changes <- [[nullable: :yes], [dimension: -1]] do
+      schema = Schema.alter_field(minimal_schema(), "embedding", changes)
+
+      assert {:error, %Zvex.Error.Invalid.Argument{}} =
+               Schema.validate_field(Schema.field(schema, "embedding"))
+    end
+  end
+
   describe "create/3" do
     test "returns a collection struct", %{test_dir: test_dir} do
       path = collection_path(test_dir)

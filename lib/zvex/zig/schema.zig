@@ -406,7 +406,7 @@ fn index_to_term(idx_type: zvec.zvec_index_type_t, idx_params: ?*const zvec.zvec
         var n_iters: c_int = 0;
         var use_soar: bool = false;
         _ = zvec.zvec_index_params_get_ivf_params(idx_params, &n_list, &n_iters, &use_soar);
-        var pq_term = beam.make(.@"nil", .{});
+        var pq_term = beam.make(.nil, .{});
         if (quantize_type == zvec.ZVEC_QUANTIZE_TYPE_PQ) {
             var pq = std.mem.zeroes(zvec.zvec_pq_quantizer_params_t);
             _ = zvec.zvec_index_params_get_quantizer_pq(idx_params, &pq);
@@ -495,11 +495,14 @@ pub fn build_field_schema(field_map: beam.term) FieldSchemaResult {
     const data_type = types.atom_to_data_type(dtype_term) orelse
         return .{ .result = beam.make(.{ .@"error", .{ beam.make(.invalid_argument, .{}), "unknown data type" } }, .{}), .field_schema = null };
 
-    const nullable_term = common.get_map_value(field_map, "nullable");
-    const nullable: bool = if (nullable_term) |t| (beam.get(bool, t, .{}) catch false) else false;
-
-    const dim_term = common.get_map_value(field_map, "dimension");
-    const dimension: u32 = if (dim_term) |t| (common.get_int_from_term(u32, t) orelse 0) else 0;
+    const nullable = switch (common.opt(bool, field_map, "nullable", false)) {
+        .ok => |value| value,
+        .err => |err| return .{ .result = err, .field_schema = null },
+    };
+    const dimension = switch (common.opt(u32, field_map, "dimension", 0)) {
+        .ok => |value| value,
+        .err => |err| return .{ .result = err, .field_schema = null },
+    };
 
     const field_schema = zvec.zvec_field_schema_create(fname_cstr, data_type, nullable, dimension) orelse
         return .{ .result = beam.make(.{ .@"error", .{ beam.make(.resource_exhausted, .{}), "failed to allocate field schema" } }, .{}), .field_schema = null };
@@ -536,32 +539,69 @@ fn setup_index_params(field_schema: *zvec.zvec_field_schema_t, index_map: beam.t
     return beam.make(.ok, .{});
 }
 
-pub fn collection_create_and_open(path_term: beam.term, schema_map: beam.term, opts_map: beam.term) beam.term {
-    var path_buf: [4096]u8 = undefined;
-    const path_cstr = common.get_binary_as_cstr(path_term, &path_buf) orelse
-        return beam.make(.{ .@"error", .{ beam.make(.invalid_argument, .{}), "invalid path" } }, .{});
+pub fn field_schema_info(field_map: beam.term) beam.term {
+    const built = build_field_schema(field_map);
+    const field = built.field_schema orelse return built.result;
+    defer zvec.zvec_field_schema_destroy(field);
 
+    const info = beam.make(.{
+        .element_data_type = types.data_type_to_atom(zvec.zvec_field_schema_get_element_data_type(field)),
+        .element_data_size = zvec.zvec_field_schema_get_element_data_size(field),
+        .array = zvec.zvec_field_schema_is_array_type(field),
+        .vector = zvec.zvec_field_schema_is_vector_field(field),
+        .dense_vector = zvec.zvec_field_schema_is_dense_vector(field),
+        .sparse_vector = zvec.zvec_field_schema_is_sparse_vector(field),
+        .has_invert_index = zvec.zvec_field_schema_has_invert_index(field),
+    }, .{});
+    return beam.make(.{ .ok, info }, .{});
+}
+
+pub fn field_schema_validate(field_map: beam.term) beam.term {
+    const built = build_field_schema(field_map);
+    const field = built.field_schema orelse return built.result;
+    defer zvec.zvec_field_schema_destroy(field);
+
+    zvec.zvec_clear_error();
+    return common.check(zvec.zvec_field_schema_validate(field, null)) orelse beam.make(.ok, .{});
+}
+
+pub fn schema_validate(schema_map: beam.term) beam.term {
+    const schema = switch (build_collection_schema(schema_map)) {
+        .ok => |ptr| ptr,
+        .err => |err| return err,
+    };
+    defer zvec.zvec_collection_schema_destroy(schema);
+
+    zvec.zvec_clear_error();
+    return common.check(zvec.zvec_collection_schema_validate(schema, null)) orelse beam.make(.ok, .{});
+}
+
+fn build_collection_schema(schema_map: beam.term) common.OptResult(*zvec.zvec_collection_schema_t) {
     const name_term = common.get_map_value(schema_map, "name") orelse
-        return beam.make(.{ .@"error", .{ beam.make(.invalid_argument, .{}), "schema missing :name" } }, .{});
+        return .{ .err = invalid_arg("schema missing :name") };
 
     var name_buf: [1024]u8 = undefined;
     const name_cstr = common.get_binary_as_cstr(name_term, &name_buf) orelse
-        return beam.make(.{ .@"error", .{ beam.make(.invalid_argument, .{}), "invalid schema name" } }, .{});
+        return .{ .err = invalid_arg("invalid schema name") };
+    const fields_term = common.get_map_value(schema_map, "fields") orelse
+        return .{ .err = invalid_arg("schema missing :fields") };
 
-    const c_schema = zvec.zvec_collection_schema_create(name_cstr);
-    if (c_schema == null)
-        return beam.make(.{ .@"error", .{ beam.make(.resource_exhausted, .{}), "failed to allocate collection schema" } }, .{});
+    const c_schema = zvec.zvec_collection_schema_create(name_cstr) orelse
+        return .{ .err = common.alloc_error("failed to allocate collection schema") };
+    if (populate_schema(c_schema, schema_map, fields_term)) |err| {
+        zvec.zvec_collection_schema_destroy(c_schema);
+        return .{ .err = err };
+    }
+    return .{ .ok = c_schema };
+}
 
-    if (common.get_map_value(schema_map, "max_doc_count_per_segment")) |mdc_term| {
-        if (common.get_int_from_term(u64, mdc_term)) |val| {
-            _ = zvec.zvec_collection_schema_set_max_doc_count_per_segment(c_schema, val);
+fn populate_schema(c_schema: *zvec.zvec_collection_schema_t, schema_map: beam.term, fields_term: beam.term) ?beam.term {
+    if (common.get_map_value(schema_map, "max_doc_count_per_segment")) |term| {
+        if (!common.atom_eql(term, "nil")) {
+            const count = common.get_int_from_term(u64, term) orelse return invalid_arg("invalid max_doc_count_per_segment");
+            if (common.check(zvec.zvec_collection_schema_set_max_doc_count_per_segment(c_schema, count))) |err| return err;
         }
     }
-
-    const fields_term = common.get_map_value(schema_map, "fields") orelse {
-        zvec.zvec_collection_schema_destroy(c_schema);
-        return beam.make(.{ .@"error", .{ beam.make(.invalid_argument, .{}), "schema missing :fields" } }, .{});
-    };
 
     var list = fields_term.v;
     var head: e.ErlNifTerm = undefined;
@@ -571,33 +611,31 @@ pub fn collection_create_and_open(path_term: beam.term, schema_map: beam.term, o
         const field_map = beam.term{ .v = head };
 
         const built = build_field_schema(field_map);
-        if (built.field_schema == null) {
-            zvec.zvec_collection_schema_destroy(c_schema);
-            return built.result;
-        }
+        const field = built.field_schema orelse return built.result;
+        defer zvec.zvec_field_schema_destroy(field);
 
         zvec.zvec_clear_error();
-        const add_rc = zvec.zvec_collection_schema_add_field(c_schema, built.field_schema);
-        zvec.zvec_field_schema_destroy(built.field_schema);
-
-        if (add_rc != zvec.ZVEC_OK) {
-            zvec.zvec_collection_schema_destroy(c_schema);
-            return common.make_error_result(add_rc);
-        }
+        if (common.check(zvec.zvec_collection_schema_add_field(c_schema, field))) |err| return err;
     }
+    if (e.enif_is_empty_list(beam.context.env, list) != 1) return invalid_arg("invalid schema fields");
+    return null;
+}
 
-    const c_options = create_collection_options(opts_map);
-    if (c_options == null) {
-        zvec.zvec_collection_schema_destroy(c_schema);
-        return beam.make(.{ .@"error", .{ beam.make(.resource_exhausted, .{}), "failed to allocate collection options" } }, .{});
-    }
+pub fn collection_create_and_open(path_term: beam.term, schema_map: beam.term, opts_map: beam.term) beam.term {
+    var path_buf: [4096]u8 = undefined;
+    const path_cstr = common.get_binary_as_cstr(path_term, &path_buf) orelse return invalid_arg("invalid path");
+    const c_schema = switch (build_collection_schema(schema_map)) {
+        .ok => |ptr| ptr,
+        .err => |err| return err,
+    };
+    defer zvec.zvec_collection_schema_destroy(c_schema);
+    const c_options = create_collection_options(opts_map) orelse
+        return common.alloc_error("failed to allocate collection options");
+    defer zvec.zvec_collection_options_destroy(c_options);
 
     zvec.zvec_clear_error();
     var collection: ?*zvec.zvec_collection_t = null;
     const rc = zvec.zvec_collection_create_and_open(path_cstr, c_schema, c_options, &collection);
-
-    zvec.zvec_collection_schema_destroy(c_schema);
-    zvec.zvec_collection_options_destroy(c_options);
 
     if (rc != zvec.ZVEC_OK) {
         return common.make_error_result(rc);
@@ -734,7 +772,7 @@ pub fn collection_get_schema(resource_term: beam.term) beam.term {
     if (max_doc_count > 0) {
         max_doc_term = beam.make(max_doc_count, .{});
     } else {
-        max_doc_term = beam.make(.@"nil", .{});
+        max_doc_term = beam.make(.nil, .{});
     }
 
     const result_map = beam.make(.{

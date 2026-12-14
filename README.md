@@ -132,16 +132,32 @@ Schemas define the structure and indexing of a collection.
 ```elixir
 schema =
   Zvex.Collection.Schema.new("products")
+  |> Zvex.Collection.Schema.add_field("id", :string, primary_key: true)
   |> Zvex.Collection.Schema.add_field("embedding", :vector_fp32,
     dimension: 768,
-    index: :hnsw,
-    metric: :cosine,
-    m: 16,
-    ef_construction: 200
+    index: [type: :hnsw, metric: :cosine, m: 16, ef_construction: 200]
   )
-  |> Zvex.Collection.Schema.add_field("name", :string, index: :invert)
+  |> Zvex.Collection.Schema.add_field("name", :string, index: [type: :invert])
   |> Zvex.Collection.Schema.add_field("price", :double)
   |> Zvex.Collection.Schema.add_field("tags", :array_string)
+```
+
+Schema edits return a new definition. They do not modify an open collection.
+Use `validate/1` for local checks or `validate_native/1` to also run zvec's checks before creating a collection.
+
+```elixir
+alias Zvex.Collection.Schema
+
+edited =
+  schema
+  |> Schema.rename("catalog")
+  |> Schema.alter_field("price", nullable: true)
+  |> Schema.add_index("price", type: :invert)
+  |> Schema.drop_index("name")
+
+:ok = Schema.validate_native(edited)
+indexed = Schema.fields(edited, :indexed) # indexed non-vector fields
+{:ok, info} = Schema.field_info(Schema.field(edited, "tags"))
 ```
 
 #### Data Types
