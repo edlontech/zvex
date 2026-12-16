@@ -83,7 +83,7 @@ jobs:
     if: ${{ needs.release-please.outputs.zvex_release_created == 'true' && github.ref_name == 'main' }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/create-github-app-token@v2
+      - uses: actions/create-github-app-token@v3
         id: app-token
         with:
           app-id: ${{ vars.APP_ID }}
